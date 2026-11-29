@@ -28,9 +28,9 @@
 #define N3DS_SOUND_INSTANCE_ID_BASE AUDIO_SOUND_INSTANCE_ID_BASE
 #define N3DS_AUDIO_STREAM_INDEX_BASE AUDIO_STREAM_INDEX_BASE
 #define N3DS_MAX_STREAMS 4
-#define N3DS_STREAM_BUFFER_COUNT 4
+#define N3DS_STREAM_BUFFER_COUNT 8 //more buffer headroom to reduce pauses in audio streams when the cpu is busy with loading texture pages
 #define N3DS_STREAM_BASE_CHUNK_SAMPLES (14u * 512u)
-#define N3DS_STREAM_MAX_CHUNK_SAMPLES (N3DS_STREAM_BASE_CHUNK_SAMPLES * 4u)
+#define N3DS_STREAM_MAX_CHUNK_SAMPLES (N3DS_STREAM_BASE_CHUNK_SAMPLES * 2u)
 #define N3DS_STREAM_WORKER_STACK_SIZE (32u * 1024u)
 #define N3DS_STREAM_WORKER_PRIORITY 0x34
 #define N3DS_STREAM_WORKER_CORE_ID 1
@@ -152,6 +152,7 @@ struct N3DSAudioSystem {
     N3DSStreamEntry streams[N3DS_MAX_STREAMS];
     N3DSSoundInstance instances[N3DS_MAX_SOUND_INSTANCES];
     int32_t lastResolveFailureSound;
+    int32_t lastStartFailureSound;
     bool ndspChannelInUse[N3DS_MAX_NDSP_CHANNELS];
     uint8_t nextStreamChannel;
     uint8_t nextSoundChannel;
@@ -530,7 +531,18 @@ static int n3ds_audioAcquireChannel(N3DSAudioSystem* audio, bool stream) {
             n3ds_audioReleaseInstance(audio, inst);
         }
     }
+    channel = n3ds_audioAcquireChanRange(audio, firstChannel, channelCount, nextChannel);
+    if (channel >= 0) return channel;
 
+    N3DSSoundInstance* oldest = NULL;
+    repeat(N3DS_MAX_SOUND_INSTANCES, i) {
+        N3DSSoundInstance* inst = &audio->instances[i];
+        if (!inst->active || inst->isStream || inst->loop || inst->paused || inst->channelId < 0 ||
+            inst->playbackStartTick == 0) continue;
+        if (oldest == NULL || inst->playbackStartTick < oldest->playbackStartTick) oldest = inst;
+    }
+    if (oldest == NULL) return -1;
+    n3ds_audioReleaseInstance(audio, oldest);
     return n3ds_audioAcquireChanRange(audio, firstChannel, channelCount, nextChannel);
 }
 
@@ -888,12 +900,20 @@ static N3DSSoundInstance* n3ds_audioFindFreeInstance(
     }
     if (inst != NULL) return inst;
 
+    // when every slot is busy, replace the lowest-priority, then oldest, one-shot at or below this priority so repeated overlapping sounds keep playing.
     N3DSSoundInstance* victim = NULL;
-    repeat(N3DS_MAX_SOUND_INSTANCES, i) {
-        N3DSSoundInstance* candidate = &audio->instances[i];
-        if (candidate->priority <= priority &&
-            (victim == NULL || candidate->priority < victim->priority))
-            victim = candidate;
+    for (int pass = 0; pass < 2 && victim == NULL; ++pass) {
+        if (pass == 1 && !preferStreamSlots) break;
+        repeat(N3DS_MAX_SOUND_INSTANCES, i) {
+            N3DSSoundInstance* candidate = &audio->instances[i];
+            if (!candidate->active || candidate->priority > priority) continue;
+            bool oneShot = !candidate->isStream && !candidate->loop;
+            if (pass == 0 && !oneShot) continue;
+            if (victim == NULL || candidate->priority < victim->priority ||
+                (candidate->priority == victim->priority &&
+                    candidate->playbackStartTick < victim->playbackStartTick))
+                victim = candidate;
+        }
     }
     if (victim != NULL) n3ds_audioReleaseInstance(audio, victim);
     return victim;
@@ -1127,7 +1147,12 @@ static bool n3ds_audioStartPcmStream(N3DSAudioSystem* audio, N3DSSoundInstance* 
     size_t samplesPerBuffer = (size_t)N3DS_STREAM_MAX_CHUNK_SAMPLES * inst->channelCount;
     repeat(N3DS_STREAM_BUFFER_COUNT, i) {
         inst->streamPcm[i] = linearAlloc(samplesPerBuffer * sizeof(int16_t));
-        if (inst->streamPcm[i] == NULL) goto fail;
+        if (inst->streamPcm[i] == NULL) {
+            logEvent("audio_fail", "stream pcm alloc failed sound=%ld buffer=%lu bytes=%lu linearFree=%lu",
+                (long)inst->soundIndex, (unsigned long)i, (unsigned long)(samplesPerBuffer * sizeof(int16_t)),
+                (unsigned long)linearSpaceFree());
+            goto fail;
+        }
     }
     inst->currentSample = 0;
     n3ds_audioRebuildChannels(audio, inst);
@@ -1142,9 +1167,15 @@ fail:
 static bool n3ds_audioStartArchiveStream(
     N3DSAudioSystem* audio, N3DSSoundInstance* inst, const StreamedBankEntry* entry) {
     inst->archiveStream = StreamedAudio_open(&audio->streamedBank, entry);
-    if (inst->archiveStream == NULL) return false;
+    if (inst->archiveStream == NULL) {
+        struct mallinfo memInfo = mallinfo();
+        logEvent("audio_fail", "archive stream open failed external=%d heapFree=%lu linearFree=%lu",
+            entry->externalPath != NULL ? 1 : 0, (unsigned long)memInfo.fordblks, (unsigned long)linearSpaceFree());
+        return false;
+    }
     inst->channelId = n3ds_audioAcquireChannel(audio, true);
     if (inst->channelId < 0) {
+        logEvent("audio_fail", "no free stream channel");
         n3ds_audioCleanupStream(audio, inst);
         return false;
     }
@@ -1583,7 +1614,10 @@ static int32_t n3ds_audioPlaySound(
 
     packedData = n3ds_audioGetSoundData(audio, soundIndex, &packedDataSize);
     if (packedData == NULL) {
-        logEvent("audio_fail", "bank read failed sound=%ld", (long)soundIndex);
+        if (audio->lastStartFailureSound != soundIndex) {
+            audio->lastStartFailureSound = soundIndex;
+            logEvent("audio_fail", "bank read failed sound=%ld", (long)soundIndex);
+        }
         goto fail;
     }
     blob = packedData;
@@ -1591,7 +1625,10 @@ static int32_t n3ds_audioPlaySound(
     bool parsed = n3ds_audioIsPackedDspAdpcm(packedEntry) &&
         n3ds_audioParseDspAdpcmBlob(blob, blobSize, &dspAdpcm);
     if (!parsed) {
-        logEvent("audio_fail", "bank parse failed sound=%ld", (long)soundIndex);
+        if (audio->lastStartFailureSound != soundIndex) {
+            audio->lastStartFailureSound = soundIndex;
+            logEvent("audio_fail", "bank parse failed sound=%ld", (long)soundIndex);
+        }
         goto fail;
     }
     free(path);
@@ -1599,10 +1636,14 @@ static int32_t n3ds_audioPlaySound(
 
     if (!n3ds_audioCanUseNativeAdpcm(&dspAdpcm, loop) ||
         !n3ds_audioStartAdpcm(audio, inst, blob, blobSize, &dspAdpcm, false, false)) {
-        logEvent("audio_fail", "native start failed sound=%ld", (long)soundIndex);
+        if (audio->lastStartFailureSound != soundIndex) {
+            audio->lastStartFailureSound = soundIndex;
+            logEvent("audio_fail", "native start failed sound=%ld", (long)soundIndex);
+        }
         goto fail;
     }
 
+    if (audio->lastStartFailureSound == soundIndex) audio->lastStartFailureSound = INT32_MIN;
     int32_t instanceId = inst->instanceId;
     LightLock_Unlock(&audio->lock);
     return instanceId;
@@ -2199,6 +2240,7 @@ N3DSAudioSystem* n3ds_audioCreate(void) {
     audio->nextStreamChannel = N3DS_STREAM_CHANNEL_FIRST;
     audio->nextSoundChannel = N3DS_SOUND_CHANNEL_FIRST;
     audio->lastResolveFailureSound = INT32_MIN;
+    audio->lastStartFailureSound = INT32_MIN;
     return audio;
 }
 

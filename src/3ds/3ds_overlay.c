@@ -9,6 +9,11 @@
 #include <stb/ds/stb_ds.h>
 #include <stdio.h>
 #include <string.h>
+#define N3DS_LOADING_DOG_FRAME_COUNT 10
+#define N3DS_LOADING_DOG_FRAME_WIDTH 21
+#define N3DS_LOADING_DOG_SCALE 2.0f
+#define N3DS_LOADING_DOG_SPINS 2
+#define N3DS_LOADING_DOG_BODY_CENTER_Y 71.0f
 
 #define N3DS_LOADING_SCREEN_WIDTH 400.0f
 #define N3DS_DISPLAY_TRANSFER_FLAGS                                                                \
@@ -51,10 +56,15 @@ static void n3ds_overlayGetSubTexRectUVs(const Tex3DS_SubTexture* subtex, float 
         &outUVs[6], &outUVs[7]);
 }
 
-static void n3ds_loadDraw(N3DSLoadingScreen* screen);
+static void n3ds_loadDraw(N3DSLoadingScreen* screen, const char* message);
+static const uint8_t gN3DSLoadingDogFrameX[N3DS_LOADING_DOG_FRAME_COUNT] = {0,20,40,61,82,103,124,145,166,187};
 
 void n3ds_loadFree(N3DSLoadingScreen* screen) {
     if (screen == NULL) return;
+    if (screen->dogSheet != NULL) {
+        C2D_SpriteSheetFree(screen->dogSheet);
+        screen->dogSheet = NULL;
+    }
     if (screen->textBuffer != NULL) {
         C2D_TextBufDelete(screen->textBuffer);
         screen->textBuffer = NULL;
@@ -102,7 +112,32 @@ static void n3ds_loadDrawCenteredText(
         0.25f, scale, scale, color);
 }
 
-static void n3ds_loadDraw(N3DSLoadingScreen* screen) {
+static void n3ds_loadDrawDog(N3DSLoadingScreen* screen, float progress) {
+    if (screen->dogSheet == NULL) {
+        screen->dogSheet = C2D_SpriteSheetLoad("romfs:/gfx/loadingDog.t3x");
+        C3D_TexSetFilter(C2D_SpriteSheetGetImage(screen->dogSheet, 0u).tex, GPU_NEAREST, GPU_NEAREST);
+    }
+    C2D_Image image = C2D_SpriteSheetGetImage(screen->dogSheet, 0u);
+    const Tex3DS_SubTexture* sheet = image.subtex;
+
+    int frame = (int)(progress * (float)(N3DS_LOADING_DOG_FRAME_COUNT * N3DS_LOADING_DOG_SPINS)) % N3DS_LOADING_DOG_FRAME_COUNT;
+    float srcX0 = (float)gN3DSLoadingDogFrameX[frame];
+    float srcX1 = srcX0 + (float)N3DS_LOADING_DOG_FRAME_WIDTH;
+    if (srcX1 > (float)sheet->width) srcX1 = (float)sheet->width;
+    float uvs[8];
+    n3ds_overlayGetSubTexRectUVs(sheet, srcX0, 0.0f, srcX1, (float)sheet->height, uvs);
+    Tex3DS_SubTexture subtex = {(u16)(srcX1 - srcX0), sheet->height, uvs[0], uvs[1], uvs[6], uvs[7]};
+    image.subtex = &subtex;
+    
+    const float drawW = (float)subtex.width * N3DS_LOADING_DOG_SCALE;
+    const float drawH = (float)subtex.height * N3DS_LOADING_DOG_SCALE;
+    const float startY = -drawH;
+    const float endY = 120.0f - N3DS_LOADING_DOG_BODY_CENTER_Y * N3DS_LOADING_DOG_SCALE;
+    const float y = startY + (endY - startY) * progress;
+    C2D_DrawImageAt(image, (N3DS_LOADING_SCREEN_WIDTH - drawW) * 0.5f, y, 0.5f, NULL, N3DS_LOADING_DOG_SCALE, N3DS_LOADING_DOG_SCALE);
+}
+
+static void n3ds_loadDraw(N3DSLoadingScreen* screen, const char* message) {
     if (screen == NULL) return;
 
     float progress = 0.0f;
@@ -119,26 +154,18 @@ static void n3ds_loadDraw(N3DSLoadingScreen* screen) {
         const float barH = 18.0f;
         const float fillW = barW * progress;
 
-        char percentText[8];
-        snprintf(percentText, sizeof(percentText), "%d%%", (int)(progress * 100.0f));
-
         if (!n3ds_loadBeginFrame(screen)) return;
         C2D_DrawRectSolid(barX, barY, 0.75f, barW, barH, C2D_Color32(64, 64, 64, 255));
         if (fillW > 0.0f)
             C2D_DrawRectSolid(
-                barX, barY, 0.5f, fillW, barH, C2D_Color32(255, 204, 0, 255));
+                barX, barY, 0.5f, fillW, barH, C2D_Color32(255, 255, 255, 255));
+        n3ds_loadDrawDog(screen, progress);
 
-        C2D_TextBufClear(screen->textBuffer);
-        n3ds_loadDrawCenteredText(
-            screen, "Cinnamon", 57.0f, 0.9f, C2D_Color32(82, 165, 232, 255));
-        if (screen->gameName[0] != '\0') {
+        if (message != NULL) {
+            C2D_TextBufClear(screen->textBuffer);
             n3ds_loadDrawCenteredText(
-                screen, screen->gameName, 90.0f, 0.55f, C2D_Color32(170, 170, 170, 255));
+                screen, message, barY + barH + 12.0f, 0.55f, C2D_Color32(170, 170, 170, 255));
         }
-        n3ds_loadDrawCenteredText(
-            screen, screen->statusLine, 118.0f, 0.55f, C2D_Color32(170, 170, 170, 255));
-        n3ds_loadDrawCenteredText(
-            screen, percentText, barY + 2.0f, 0.45f, C2D_Color32(255, 255, 255, 255));
 
         C2D_Flush();
         C3D_FrameEnd(0);
@@ -147,23 +174,19 @@ static void n3ds_loadDraw(N3DSLoadingScreen* screen) {
     }
 }
 
-void n3ds_loadSetGameName(N3DSLoadingScreen* screen, const char* gameName) {
+void n3ds_loadSet(N3DSLoadingScreen* screen, int chunkIndex, int totalChunks) {
     if (screen == NULL) return;
-    snprintf(screen->gameName, sizeof(screen->gameName), "%s", gameName != NULL ? gameName : "");
-}
-
-void n3ds_loadSet(
-    N3DSLoadingScreen* screen, const char* statusLine, int chunkIndex, int totalChunks) {
-    if (screen == NULL) return;
-    snprintf(
-        screen->statusLine, sizeof(screen->statusLine), "%s", statusLine != NULL ? statusLine : "");
     screen->chunkIndex = chunkIndex;
     screen->totalChunks = totalChunks;
-    n3ds_loadDraw(screen);
+    n3ds_loadDraw(screen, NULL);
 }
 
-void n3ds_loadWaitForStart(N3DSLoadingScreen* screen, const char* statusLine) {
-    n3ds_loadSet(screen, statusLine, 1, 1);
+void n3ds_loadWaitForStart(N3DSLoadingScreen* screen, const char* message) {
+    if (screen != NULL) {
+        screen->chunkIndex = 1;
+        screen->totalChunks = 1;
+        n3ds_loadDraw(screen, message);
+    }
     while (aptMainLoop()) {
         hidScanInput();
         if (hidKeysDown() & KEY_START) break;

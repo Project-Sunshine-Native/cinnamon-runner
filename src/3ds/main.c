@@ -40,7 +40,6 @@ typedef struct {
     bool debugLogEnabled;
     bool debugStatsEnabled;
     bool gamepadApiEnabled;
-    bool cacheAtlas;
     bool halfResApplicationSurface;
     YoYoOperatingSystem osType;
     uint32_t atlasTextureCacheBytes;
@@ -117,7 +116,6 @@ static N3DSRunnerSettings n3ds_settingsLoad(const char* path) {
         .debugLogEnabled = true,
         .debugStatsEnabled = false,
         .gamepadApiEnabled = true,
-        .cacheAtlas = true,
         .halfResApplicationSurface = false,
         .osType = OS_WINDOWS,
         .atlasTextureCacheBytes = 0u,
@@ -150,7 +148,6 @@ static N3DSRunnerSettings n3ds_settingsLoad(const char* path) {
     settings.debugLogEnabled = n3ds_appJsonBool(runner, "debugLog", true);
     settings.debugStatsEnabled = n3ds_appJsonBool(runner, "debugStats", false);
     settings.gamepadApiEnabled = n3ds_appJsonBool(runner, "gamepadApi", true);
-    settings.cacheAtlas = n3ds_appJsonBool(runner, "cacheAtlas", true);
     settings.osType = (YoYoOperatingSystem)n3ds_appJsonInt(runner, "osType", settings.osType);
     settings.halfResApplicationSurface =
         n3ds_appJsonBool(runner, "halfResolutionApplicationSurface", false);
@@ -375,12 +372,9 @@ static void n3ds_appOnDataWinProgress(const char* chunkName, int chunkIndex, int
     if (chunkIndex < 0) chunkIndex = 0;
     if (chunkIndex >= totalChunks) chunkIndex = totalChunks - 1;
 
-    if (dataWin != NULL && dataWin->gen8.displayName != NULL)
-        n3ds_loadSetGameName(screen, dataWin->gen8.displayName);
-    char status[128];
-    snprintf(status, sizeof(status), "Loading %.4s... (%d/%d)",
-        chunkName != NULL ? chunkName : "data", chunkIndex + 1, totalChunks);
-    n3ds_loadSet(screen, status, chunkIndex + 1, totalChunks);
+    (void)chunkName;
+    (void)dataWin;
+    n3ds_loadSet(screen, chunkIndex + 1, totalChunks);
 }
 
 typedef struct {
@@ -497,7 +491,7 @@ static bool n3ds_sessionLoad(N3DSGameSession* session, const char* dataWinPath, 
     N3DSLoadingScreen loadingScreen = {0};
     n3ds_loadInit(&loadingScreen, citroReady);
 
-    n3ds_loadSet(&loadingScreen, "Loading data.win...", 0, 1);
+    n3ds_loadSet(&loadingScreen, 0, 1);
     snprintf(session->gameRoot, sizeof(session->gameRoot), "%s", N3DS_SDMC_ROOT);
     char dataWinParent[1024];
     if (n3ds_fsGetParentDir(dataWinPath, dataWinParent, sizeof(dataWinParent))) {
@@ -543,14 +537,12 @@ static bool n3ds_sessionLoad(N3DSGameSession* session, const char* dataWinPath, 
         return false;
     }
 
-    const char* gameName = session->dataWin->gen8.displayName;
-    n3ds_loadSetGameName(&loadingScreen, gameName);
-    n3ds_loadSet(&loadingScreen, "Creating filesystem...", 1, 1);
+    n3ds_loadSet(&loadingScreen, 1, 1);
     const char* saveRoot =
         strncmp(session->gameRoot, "romfs:", 6) == 0 ? N3DS_SDMC_ROOT : session->gameRoot;
     session->fileSystem = (FileSystem*)n3ds_fsCreate(session->gameRoot, saveRoot);
 
-    n3ds_loadSet(&loadingScreen, "Creating audio...", 1, 1);
+    n3ds_loadSet(&loadingScreen, 1, 1);
     session->audioSystem = (AudioSystem*)n3ds_audioCreate();
 
     session->audioSystem->vtable->init(session->audioSystem, session->dataWin, session->fileSystem);
@@ -564,14 +556,14 @@ static bool n3ds_sessionLoad(N3DSGameSession* session, const char* dataWinPath, 
         return false;
     }
 
-    n3ds_loadSet(&loadingScreen, "Creating VM...", 1, 1);
+    n3ds_loadSet(&loadingScreen, 1, 1);
     session->vm = VM_create(session->dataWin);
 
-    n3ds_loadSet(&loadingScreen, "Creating renderer...", 1, 1);
-    session->renderer = C3D_create(settings == NULL || settings->cacheAtlas,
+    n3ds_loadSet(&loadingScreen, 1, 1);
+    session->renderer = C3D_create(true,
         settings != NULL ? settings->atlasTextureCacheBytes : 0u,
         settings != NULL && settings->halfResApplicationSurface);
-    n3ds_loadSet(&loadingScreen, "Creating runner...", 1, 1);
+    n3ds_loadSet(&loadingScreen, 1, 1);
     session->runner = Runner_create(session->dataWin, session->vm, session->renderer,
         session->fileSystem, session->audioSystem, 0);
     if (gameArgs != NULL) Runner_setGameArgs(session->runner, gameArgs, (int32_t)arrlen(gameArgs));
@@ -588,10 +580,10 @@ static bool n3ds_sessionLoad(N3DSGameSession* session, const char* dataWinPath, 
         return false;
     }
 
-    n3ds_loadSet(&loadingScreen, "Entering first room...", 1, 1);
+    n3ds_loadSet(&loadingScreen, 1, 1);
     Runner_initFirstRoom(session->runner);
     C3D_syncRoom(session->renderer, session->runner->currentRoomIndex);
-    n3ds_loadSet(&loadingScreen, "Starting frame loop...", 1, 1);
+    n3ds_loadSet(&loadingScreen, 1, 1);
     n3ds_loadFree(&loadingScreen);
     C3D_restoreTopScreenOutput(session->renderer);
 

@@ -1369,7 +1369,7 @@ elseif(PLATFORM STREQUAL "3ds")
     set(N3DS_ROMFS_T3X_OUTPUTS)
 
     if(CTR_TEX3DS AND EXISTS ${N3DS_ROMFS_SOURCE_DIR}/gfx/debugTinyFont.png)
-        foreach(N3DS_ROMFS_T3X_ASSET debugTinyFont)
+        foreach(N3DS_ROMFS_T3X_ASSET debugTinyFont loadingDog)
             set(N3DS_ROMFS_T3X_SOURCE ${N3DS_ROMFS_SOURCE_DIR}/gfx/${N3DS_ROMFS_T3X_ASSET}.png)
             set(N3DS_ROMFS_T3X_GENERATED ${N3DS_GENERATED_DIR}/romfs/gfx/${N3DS_ROMFS_T3X_ASSET}.t3x)
             add_custom_command(
@@ -1404,6 +1404,7 @@ elseif(PLATFORM STREQUAL "3ds")
             add_custom_command(
                 OUTPUT ${N3DS_ROMFS_STAMP} APPEND
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different ${N3DS_GENERATED_DIR}/romfs/gfx/debugTinyFont.t3x ${N3DS_ROMFS_DIR}/gfx/debugTinyFont.t3x
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different ${N3DS_GENERATED_DIR}/romfs/gfx/loadingDog.t3x ${N3DS_ROMFS_DIR}/gfx/loadingDog.t3x
             )
         endif()
         add_custom_command(

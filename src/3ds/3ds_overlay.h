@@ -27,16 +27,13 @@ void n3ds_overlayFree(void);
 typedef struct {
     C3D_RenderTarget* target;
     C2D_TextBuf textBuffer;
-    char gameName[128];
-    char statusLine[128];
+    C2D_SpriteSheet dogSheet;
     int chunkIndex;
     int totalChunks;
 } N3DSLoadingScreen;
 
 void n3ds_loadFree(N3DSLoadingScreen* screen);
 void n3ds_loadInit(N3DSLoadingScreen* screen, bool useCitro2D);
-void n3ds_loadSetGameName(N3DSLoadingScreen* screen, const char* gameName);
-void n3ds_loadSet(
-    N3DSLoadingScreen* screen, const char* statusLine, int chunkIndex, int totalChunks);
-void n3ds_loadWaitForStart(N3DSLoadingScreen* screen, const char* statusLine);
+void n3ds_loadSet(N3DSLoadingScreen* screen, int chunkIndex, int totalChunks);
+void n3ds_loadWaitForStart(N3DSLoadingScreen* screen, const char* message);
 int n3ds_loadSelectGame(N3DSLoadingScreen* screen, char* const* gamePaths, int gameCount);
