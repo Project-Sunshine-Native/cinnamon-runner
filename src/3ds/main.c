@@ -467,6 +467,10 @@ static bool n3ds_sessionLoad(N3DSGameSession* session, const char* dataWinPath, 
 
     n3ds_loadSet(&loadingScreen, "Creating audio...", 1, 1);
     session->audioSystem = (AudioSystem*)n3ds_audioCreate();
+    n3ds_audioSetSoundBankStreaming((N3DSAudioSystem*)session->audioSystem,
+        settings->soundBankStreaming == N3DS_TOGGLE_AUTO ? !n3ds_isNew3DSMode()
+                                                         : settings->soundBankStreaming == N3DS_TOGGLE_ON);
+    n3ds_audioSetMusicCaching((N3DSAudioSystem*)session->audioSystem, settings->cacheMusic != 0);
 
     session->audioSystem->vtable->init(session->audioSystem, session->dataWin, session->fileSystem);
     n3ds_audioSetOutputGain((N3DSAudioSystem*)session->audioSystem,
@@ -918,7 +922,34 @@ int main(int argc, char** argv) {
     logSetEnabled(app.settings.debugLogEnabled);
     logInit();
     app.citroReady = n3ds_appInitCitro();
-    if (!n3ds_appLoadInitialGame(&app, argc, argv)) {
+
+    //check if forwarder data exists then get it and delete it
+    FILE* fwd = fopen("sdmc:/3ds/cinnamon/cinnamon_forwarder.txt", "r");
+    bool ForwarderLoaded = false;
+    if (fwd){
+        fseek(fwd, 0, SEEK_END);
+        long size = ftell(fwd);
+        fseek(fwd, 0, SEEK_SET);
+        char* buffer = (char*)malloc(size + 1);
+
+        fread(buffer, 1, size, fwd);
+        buffer[size] = '\0';
+        buffer[strcspn(buffer, "\r\n")] = '\0';
+        
+        fclose(fwd);
+        remove("sdmc:/3ds/cinnamon/cinnamon_forwarder.txt");
+    
+        if (!n3ds_sessionLoad(&app.session, (const char*)buffer, argv, &app.settings, app.citroReady)){
+            aptUnhook(&app.playtimeHook);
+            n3ds_appShutdown(app.citroReady);
+            return 1;
+        }
+
+        ForwarderLoaded = true;
+        free(buffer);
+    }
+        
+    if (!ForwarderLoaded && !n3ds_appLoadInitialGame(&app, argc, argv)) {
         aptUnhook(&app.playtimeHook);
         n3ds_appShutdown(app.citroReady);
         return 1;

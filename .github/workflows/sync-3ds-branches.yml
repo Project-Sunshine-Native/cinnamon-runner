@@ -20,6 +20,7 @@ jobs:
         branch:
           - old_3ds_runner_optimizations
           - undertale3DS
+          - nosurfacepaging
     concurrency:
       group: sync-main-to-${{ matrix.branch }}
       cancel-in-progress: false

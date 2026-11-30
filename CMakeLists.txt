@@ -1331,9 +1331,9 @@ elseif(PLATFORM STREQUAL "3ds")
     add_custom_command(
         OUTPUT "${N3DS_SHADER_C}"
         BYPRODUCTS "${N3DS_SHADER_SHBIN}"
-        COMMAND "${CTR_PICASSO}" -o "${N3DS_SHADER_SHBIN}" "${N3DS_RESOURCE_ROOT}/shaders/3ds_2d.pica"
+        COMMAND "${CTR_PICASSO}" -o "${N3DS_SHADER_SHBIN}" "${N3DS_RESOURCE_ROOT}/shaders/3ds_2d.pica" "${N3DS_RESOURCE_ROOT}/shaders/3ds_ring.pica"
         COMMAND "${CMAKE_COMMAND}" "-DINPUT=${N3DS_SHADER_SHBIN}" "-DOUTPUT=${N3DS_SHADER_C}" -DSYMBOL=n3ds_2d_shbin -P "${CMAKE_SOURCE_DIR}/cmake/embed_binary.cmake"
-        DEPENDS "${N3DS_RESOURCE_ROOT}/shaders/3ds_2d.pica" "${CMAKE_SOURCE_DIR}/cmake/embed_binary.cmake"
+        DEPENDS "${N3DS_RESOURCE_ROOT}/shaders/3ds_2d.pica" "${N3DS_RESOURCE_ROOT}/shaders/3ds_ring.pica" "${CMAKE_SOURCE_DIR}/cmake/embed_binary.cmake"
         COMMENT "Embedding 3DS shader"
         VERBATIM
     )

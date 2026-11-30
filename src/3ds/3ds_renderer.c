@@ -205,6 +205,8 @@ typedef struct {
     uint32_t entryCount;
     N3DSRoomManifestTileRef* tileRefs;
     uint32_t tileRefCount;
+    N3DSRoomManifestPageRef* pageRefs;
+    uint32_t pageRefCount;
     int32_t* entryByRoomIndex;
     uint32_t entryByRoomIndexCount;
 } N3DSRoomManifest;
@@ -267,6 +269,7 @@ typedef struct {
     uint8_t* ioBuffer;
     uint32_t ioBufferSize;
     uint32_t residentBytes;
+    uint32_t loadCount;
 } N3DSAtlas;
 
 typedef struct {
@@ -342,6 +345,8 @@ typedef struct {
     bool colorWriteG;
     bool colorWriteB;
     bool colorWriteA;
+    bool fogEnabled;
+    uint32_t fogColor;
 } N3DSRenderState;
 
 typedef struct N3DSRenderStateSnapshot N3DSRenderStateSnapshot;
@@ -368,6 +373,7 @@ typedef struct {
     bool drawContextReady;
     bool ready;
     bool cacheAtlas;
+    bool roomPreload;
     bool halfResApplicationSurface;
     bool gameOnBottom;
     bool filteringOff;
@@ -635,6 +641,7 @@ static void C3D_saveRenderState(N3DSRenderer* renderer, N3DSRenderStateSnapshot*
 static void C3D_beginSurfaceCopyState(N3DSRenderer* renderer) {
     renderer->renderState.blendEnabled = false;
     renderer->renderState.premultiplyAlpha = false;
+    renderer->renderState.fogEnabled = false;
     renderer->renderState.alphaTestEnabled = false;
     renderer->renderState.colorWriteR = true;
     renderer->renderState.colorWriteG = true;
@@ -1718,6 +1725,7 @@ static bool C3D_loadAtlasPage(
     page->active = true;
     page->loadFailed = false;
     renderer->atlas.residentBytes += page->sizeBytes;
+    renderer->atlas.loadCount++;
     C3D_evictAtlasPages(renderer, 0u, pageIndex);
     if (outTex != NULL) *outTex = &page->tex;
     return true;
@@ -1776,16 +1784,14 @@ static bool C3D_loadRoomManifestFile(
         safeCalloc(entryCount > 0u ? entryCount : 1u, sizeof(N3DSRoomManifestEntry));
     N3DSRoomManifestTileRef* tileRefs =
         safeCalloc(tileRefCount > 0u ? tileRefCount : 1u, sizeof(N3DSRoomManifestTileRef));
+    N3DSRoomManifestPageRef* pageRefs =
+        safeCalloc(pageRefCount > 0u ? pageRefCount : 1u, sizeof(N3DSRoomManifestPageRef));
     if (entryCount > 0u) {
         if (fread(entries, sizeof(N3DSRoomManifestEntry), entryCount, fp) != entryCount) ok = false;
     }
-    uint64_t pageBytes = (uint64_t)pageRefCount * sizeof(N3DSRoomManifestPageRef);
-    uint8_t discard[256];
-    while (ok && pageBytes > 0u) {
-        size_t count = pageBytes > sizeof(discard) ? sizeof(discard) : (size_t)pageBytes;
-        if (fread(discard, 1, count, fp) != count) ok = false;
-        pageBytes -= count;
-    }
+    if (ok && pageRefCount > 0u &&
+        fread(pageRefs, sizeof(N3DSRoomManifestPageRef), pageRefCount, fp) != pageRefCount)
+        ok = false;
     if (ok && tileRefCount > 0u &&
         fread(tileRefs, sizeof(N3DSRoomManifestTileRef), tileRefCount, fp) != tileRefCount)
         ok = false;
@@ -1799,12 +1805,15 @@ static bool C3D_loadRoomManifestFile(
     if (!ok) {
         free(entries);
         free(tileRefs);
+        free(pageRefs);
         return false;
     }
     renderer->roomManifest.entryCount = entryCount;
     renderer->roomManifest.tileRefCount = tileRefCount;
+    renderer->roomManifest.pageRefCount = pageRefCount;
     renderer->roomManifest.entries = entries;
     renderer->roomManifest.tileRefs = tileRefs;
+    renderer->roomManifest.pageRefs = pageRefs;
     renderer->roomManifest.loaded = true;
     C3D_buildRoomManifestIndex(renderer);
     return true;
@@ -1826,6 +1835,7 @@ static bool C3D_loadEmbedRoomManifest(N3DSRenderer* renderer) {
 static void C3D_destroyRoomManifest(N3DSRenderer* renderer) {
     free(renderer->roomManifest.entries);
     free(renderer->roomManifest.tileRefs);
+    free(renderer->roomManifest.pageRefs);
     free(renderer->roomManifest.entryByRoomIndex);
     memset(&renderer->roomManifest, 0, sizeof(renderer->roomManifest));
 }
@@ -2430,6 +2440,7 @@ static void C3D_getHostGuiViewport(const N3DSRenderer* renderer,
 static void C3D_applyBlendState(N3DSRenderer* renderer) {
     N3DSRenderState* state = &renderer->renderState;
     n3ds_c3dSetPremultiplyAlpha(&renderer->drawContext, state->premultiplyAlpha);
+    n3ds_c3dSetFog(&renderer->drawContext, state->fogEnabled, state->fogColor);
     GPU_BLENDFACTOR srcColor =
         state->blendEnabled ? C3D_blendFactorFromGml(state->blendSrc) : GPU_ONE;
     GPU_BLENDFACTOR dstColor =
@@ -2634,6 +2645,97 @@ static void C3D_buildRoomTileRanges(N3DSRenderer* renderer, int32_t roomIndex) {
     }
 }
 
+typedef struct {
+    uint32_t dataOffset;
+    uint32_t pageIndex;
+} N3DSRoomPreloadPage;
+
+static int C3D_compareRoomPreloadPages(const void* a, const void* b) {
+    const N3DSRoomPreloadPage* left = (const N3DSRoomPreloadPage*)a;
+    const N3DSRoomPreloadPage* right = (const N3DSRoomPreloadPage*)b;
+    if (left->dataOffset != right->dataOffset) return left->dataOffset < right->dataOffset ? -1 : 1;
+    return left->pageIndex < right->pageIndex ? -1 : (left->pageIndex > right->pageIndex ? 1 : 0);
+}
+
+static uint32_t C3D_estimateAtlasPageBytes(const N3DSAtlasPageDesc* desc) {
+    uint32_t bitsPerPixel;
+    switch (C3D_atlasNativeFormat(desc->pageFormat)) {
+    case N3DS_NATIVE_TEXFMT_RGBA4444:
+        bitsPerPixel = 16u;
+        break;
+    case N3DS_NATIVE_TEXFMT_LA4:
+    case N3DS_NATIVE_TEXFMT_ETC1A4:
+        bitsPerPixel = 8u;
+        break;
+    default:
+        bitsPerPixel = 4u;
+        break;
+    }
+    uint64_t pixels = (uint64_t)n3ds_nextPow2(desc->width) * n3ds_nextPow2(desc->height);
+    uint64_t bytes = pixels * bitsPerPixel / 8u;
+    return bytes > UINT32_MAX ? UINT32_MAX : (uint32_t)bytes;
+}
+
+static bool C3D_makeRoomForPreload(N3DSRenderer* renderer, uint32_t incomingBytes, bool* synchronized) {
+    uint32_t budget = renderer->atlasTextureCacheBytes != 0u
+        ? renderer->atlasTextureCacheBytes
+        : n3ds_getTextureCacheBytes();
+    if (incomingBytes > budget) return false;
+    while (renderer->atlas.residentBytes > budget - incomingBytes ||
+        C3D_fcramOverBudget(renderer->atlas.residentBytes, incomingBytes)) {
+        uint32_t candidate = C3D_pickEvictableAtlasPage(renderer, UINT32_MAX, false);
+        if (candidate == UINT32_MAX) return false;
+        if (!*synchronized) {
+            C3D_finishAtlasDraws(renderer);
+            *synchronized = true;
+        }
+        C3D_unloadAtlasPage(renderer, candidate);
+    }
+    return true;
+}
+
+static void C3D_preloadRoomPages(
+    N3DSRenderer* renderer, const N3DSRoomManifestEntry* entry, const char* roomName) {
+    if (!renderer->atlas.loaded || renderer->atlas.pages == NULL ||
+        renderer->roomManifest.pageRefs == NULL || entry->pageCount == 0u)
+        return;
+    uint64_t startMs = osGetTime();
+    N3DSRoomPreloadPage* pending = safeMalloc((size_t)entry->pageCount * sizeof(N3DSRoomPreloadPage));
+    uint32_t pendingCount = 0u;
+    for (uint32_t i = 0u; i < entry->pageCount; ++i) {
+        uint32_t pageIndex = renderer->roomManifest.pageRefs[entry->pageStart + i].pageIndex;
+        if (pageIndex >= renderer->atlas.pageCount) continue;
+        C3D_markRoomPageWanted(renderer, pageIndex);
+        if (renderer->atlas.pages[pageIndex].active) continue;
+        pending[pendingCount++] = (N3DSRoomPreloadPage){
+            .dataOffset = renderer->atlas.pageDescs[pageIndex].dataOffset,
+            .pageIndex = pageIndex,
+        };
+    }
+    qsort(pending, pendingCount, sizeof(N3DSRoomPreloadPage), C3D_compareRoomPreloadPages);
+
+    uint32_t loadedCount = 0u;
+    uint32_t loadedBytes = 0u;
+    bool synchronized = false;
+    for (uint32_t i = 0u; i < pendingCount; ++i) {
+        uint32_t pageIndex = pending[i].pageIndex;
+        N3DSAtlasPage* page = &renderer->atlas.pages[pageIndex];
+        if (page->active) continue;
+        if (!C3D_makeRoomForPreload(
+                renderer, C3D_estimateAtlasPageBytes(&renderer->atlas.pageDescs[pageIndex]), &synchronized))
+            break;
+        if (!C3D_loadAtlasPage(renderer, pageIndex, NULL)) continue;
+        loadedCount++;
+        loadedBytes += page->sizeBytes;
+    }
+    free(pending);
+    logEvent("renderer", "room preload room=%s pages=%lu/%lu kb=%lu ms=%lu residentKB=%lu linFreeKB=%lu",
+        roomName, (unsigned long)loadedCount, (unsigned long)pendingCount,
+        (unsigned long)(loadedBytes / 1024u), (unsigned long)(osGetTime() - startMs),
+        (unsigned long)(renderer->atlas.residentBytes / 1024u),
+        (unsigned long)(n3ds_getFreeLinearBytes() / 1024u));
+}
+
 void C3D_syncRoom(Renderer* base, int32_t roomIndex) {
     assert(base != NULL);
     N3DSRenderer* renderer = (N3DSRenderer*)base;
@@ -2658,7 +2760,11 @@ void C3D_syncRoom(Renderer* base, int32_t roomIndex) {
                 dataWin->room.rooms[roomIndex].name != NULL)
                 ? dataWin->room.rooms[roomIndex].name
                 : "(unknown)";
-        logEvent("renderer", "room atlas room=%s manifest=yes loading=on-demand", roomName);
+        logEvent("renderer", "room atlas room=%s manifest=yes loading=%s", roomName,
+            renderer->roomPreload ? "preload" : "on-demand");
+        if (renderer->atlas.loaded) C3D_evictAtlasPages(renderer, 0u, UINT32_MAX);
+        if (renderer->roomPreload) C3D_preloadRoomPages(renderer, entry, roomName);
+        return;
     }
 
     if (renderer->atlas.loaded) C3D_evictAtlasPages(renderer, 0u, UINT32_MAX);
@@ -4018,6 +4124,27 @@ static void C3D_drawTriangle(Renderer* base, float x1, float y1, float x2, float
         C3D_makeColor(c3, alpha),
     };
     n3ds_c3dTriangle(&renderer->drawContext, &renderer->drawContext.whiteTex, vertices, colors);
+}
+
+bool C3D_drawEllipseRing(Renderer* base, float centerX, float centerY, float inner,
+    float outer, float yratio, uint32_t color, float alpha) {
+    assert(base != NULL);
+    N3DSRenderer* renderer = (N3DSRenderer*)base;
+    if (!renderer->drawContextReady || !renderer->drawContext.ringReady) return false;
+    if (outer <= inner || alpha <= 0.0f) return true;
+    if (inner < 0.0f) inner = 0.0f;
+    float originX = centerX, originY = centerY;
+    float rightX = centerX + 1.0f, rightY = centerY;
+    float downX = centerX, downY = centerY + 1.0f;
+    C3D_transformPoint(renderer, &originX, &originY);
+    C3D_transformPoint(renderer, &rightX, &rightY);
+    C3D_transformPoint(renderer, &downX, &downY);
+    const float axes[4] = {
+        rightX - originX, rightY - originY,
+        (downX - originX) / yratio, (downY - originY) / yratio,
+    };
+    return n3ds_c3dRing(&renderer->drawContext, originX, originY, axes, inner, outer,
+        C3D_makeColor(color, alpha));
 }
 
 static void C3D_transformLinePoint(
@@ -6164,6 +6291,36 @@ static void C3D_gpuSetAlphaTestRef(Renderer* base, uint8_t ref) {
     C3D_applyBlendState(renderer);
 }
 
+static bool C3D_gpuGetAlphaTestEnable(Renderer* base) {
+    assert(base != NULL);
+    return ((N3DSRenderer*)base)->renderState.alphaTestEnabled;
+}
+
+static uint32_t C3D_averageColor(uint32_t c1, uint32_t c2, uint32_t c3, uint32_t c4) {
+    uint32_t result = 0;
+    for (int shift = 0; 24 > shift; shift += 8) {
+        uint32_t sum = ((c1 >> shift) & 0xFF) + ((c2 >> shift) & 0xFF) + ((c3 >> shift) & 0xFF) + ((c4 >> shift) & 0xFF);
+        result |= ((sum + 2) / 4) << shift;
+    }
+    return result;
+}
+
+static void C3D_drawSpritePartColor(Renderer* base, int32_t tpagIndex, float srcOffX,
+    float srcOffY, float srcW, float srcH, float x, float y, float xscale, float yscale,
+    float angleDeg, float pivotX, float pivotY, uint32_t color1, uint32_t color2,
+    uint32_t color3, uint32_t color4, float alpha) {
+    C3D_drawSpritePart(base, tpagIndex, srcOffX, srcOffY, srcW, srcH, x, y, xscale, yscale,
+        angleDeg, pivotX, pivotY, C3D_averageColor(color1, color2, color3, color4), alpha);
+}
+
+static void C3D_drawSurfaceColor(Renderer* base, int32_t surfaceID, int32_t srcLeft,
+    int32_t srcTop, int32_t srcWidth, int32_t srcHeight, float x, float y, float xscale,
+    float yscale, float angleDeg, uint32_t color1, uint32_t color2, uint32_t color3,
+    uint32_t color4, float alpha) {
+    C3D_drawSurface(base, surfaceID, srcLeft, srcTop, srcWidth, srcHeight, x, y, xscale,
+        yscale, angleDeg, C3D_averageColor(color1, color2, color3, color4), alpha);
+}
+
 static void C3D_gpuSetColorWriteEnable(
     Renderer* base, bool red, bool green, bool blue, bool alpha) {
     assert(base != NULL);
@@ -6186,9 +6343,13 @@ static void C3D_gpuGetColorWriteEnable(
 }
 
 static void C3D_gpuSetFog(
-    MAYBE_UNUSED Renderer* base, MAYBE_UNUSED bool enable, MAYBE_UNUSED uint32_t color,
+    Renderer* base, bool enable, uint32_t color,
     MAYBE_UNUSED float start, MAYBE_UNUSED float end) {
     assert(base != NULL);
+    N3DSRenderer* renderer = (N3DSRenderer*)base;
+    renderer->renderState.fogEnabled = enable;
+    renderer->renderState.fogColor = C3D_makeColor(color, 1.0f);
+    C3D_applyBlendState(renderer);
 }
 
 static void C3D_gpuSetShader(Renderer* base, int32_t shaderIndex) {
@@ -6811,6 +6972,7 @@ static RendererVtable gN3DSRendererVtable = {
     .endGUI = C3D_endGUI,
     .drawSprite = C3D_drawSprite,
     .drawSpritePart = C3D_drawSpritePart,
+    .drawSpritePartColor = C3D_drawSpritePartColor,
     .drawSpritePos = C3D_drawSpritePos,
     .drawRectangle = C3D_drawRectangle,
     .drawRectangleColor = C3D_drawRectangleColor,
@@ -6837,6 +6999,7 @@ static RendererVtable gN3DSRendererVtable = {
     .gpuSetTexFilter = C3D_gpuSetTexFilter,
     .gpuSetAlphaTestEnable = C3D_gpuSetAlphaTestEnable,
     .gpuSetAlphaTestRef = C3D_gpuSetAlphaTestRef,
+    .gpuGetAlphaTestEnable = C3D_gpuGetAlphaTestEnable,
     .gpuSetColorWriteEnable = C3D_gpuSetColorWriteEnable,
     .gpuGetColorWriteEnable = C3D_gpuGetColorWriteEnable,
     .gpuGetBlendEnable = C3D_gpuGetBlendEnable,
@@ -6850,6 +7013,7 @@ static RendererVtable gN3DSRendererVtable = {
     .getSurfaceWidth = C3D_getSurfaceWidth,
     .getSurfaceHeight = C3D_getSurfaceHeight,
     .drawSurface = C3D_drawSurface,
+    .drawSurfaceColor = C3D_drawSurfaceColor,
     .drawSurfaceTiled = C3D_drawSurfaceTiled,
     .surfaceResize = C3D_surfaceResize,
     .surfaceFree = C3D_surfaceFree,
@@ -6886,6 +7050,9 @@ Renderer* C3D_create(const N3DSRunnerSettings* settings) {
     N3DSRenderer* renderer = safeCalloc(1, sizeof(N3DSRenderer));
     renderer->base.vtable = &gN3DSRendererVtable;
     renderer->cacheAtlas = settings->cacheAtlas;
+    renderer->roomPreload = settings->roomPreload == N3DS_TOGGLE_AUTO
+        ? !n3ds_isNew3DSMode()
+        : settings->roomPreload == N3DS_TOGGLE_ON;
     renderer->gameOnBottom = settings->bottomScreen;
     renderer->scaling = settings->scaling;
     renderer->filteringOff = settings->filteringOff;
@@ -7131,6 +7298,18 @@ uint32_t C3D_getAtlasVramBytes(Renderer* renderer) {
     assert(renderer != NULL);
     N3DSRenderer* n3ds = (N3DSRenderer*)renderer;
     return n3ds->atlas.residentBytes;
+}
+
+uint32_t C3D_getAtlasBudgetBytes(Renderer* renderer) {
+    assert(renderer != NULL);
+    N3DSRenderer* n3ds = (N3DSRenderer*)renderer;
+    return n3ds->atlasTextureCacheBytes != 0u ? n3ds->atlasTextureCacheBytes : n3ds_getTextureCacheBytes();
+}
+
+uint32_t C3D_getAtlasLoadCount(Renderer* renderer) {
+    assert(renderer != NULL);
+    N3DSRenderer* n3ds = (N3DSRenderer*)renderer;
+    return n3ds->atlas.loadCount;
 }
 
 uint32_t C3D_getAtlasPages(Renderer* renderer) {

@@ -1,0 +1,38 @@
+.entry ringMain
+.fvec uProjMtx[4]
+.fvec uRingCenter
+.fvec uRingAxes
+.fvec uRingRadii
+.fvec uRingColor
+
+.constf ringConst(0.0, 1.0, 0.5, 0.0)
+.alias ringZero ringConst.x
+.alias ringOne ringConst.y
+.alias ringHalf ringConst.z
+
+.out outpos position
+.out outtc0 texcoord0
+.out outclr color
+
+.alias inring v0
+
+.proc ringMain
+    mov r4, uRingRadii
+    mad r1.x, inring.z, r4.y, r4.x
+    mul r2.xy, inring.xy, r1.xx
+    mov r5, uRingAxes
+    mul r3.xy, r5.xy, r2.xx
+    mad r3.xy, r5.zw, r2.yy, r3.xy
+    add r0.xy, uRingCenter.xy, r3.xy
+    mov r0.z, ringHalf
+    mov r0.w, ringOne
+
+    dp4 outpos.x, uProjMtx[0], r0
+    dp4 outpos.y, uProjMtx[1], r0
+    dp4 outpos.z, uProjMtx[2], r0
+    dp4 outpos.w, uProjMtx[3], r0
+
+    mov outtc0, ringZero
+    mov outclr, uRingColor
+    end
+.end

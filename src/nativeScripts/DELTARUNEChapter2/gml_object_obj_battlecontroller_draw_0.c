@@ -38,7 +38,7 @@ enum {
     X(charoffset) X(xoffset) X(yoffset) X(drawsus) X(drawral) X(susblend) X(ralblend) \
     X(havechar) X(hidemercy) X(cantspare) X(namewidthb) X(hpcolorsoft) \
     X(thisenemy) X(canact) X(acttpcost) X(actsimul) X(actname) X(actdesc) X(drawnoe) X(noeblend) \
-    X(gigaqueencon) X(gigaqueentimer) X(gigaqueeny)
+    X(gigaqueencon) X(gigaqueentimer) X(gigaqueeny) X(hidebattleui) X(disablesusieralseiattack) X(iii) X(__acti)
 
 #define BATTLE_GLOBAL_VARS(X) \
     X(lang) X(bmenuno) X(myfight) X(bmenucoord) X(charturn) X(monsterinstance) \
@@ -52,7 +52,7 @@ enum {
     X(actcostsus) X(actcostral) X(actcostnoe) \
     X(actsimulsus) X(actsimulral) X(actsimulnoe) \
     X(actnamesus) X(actnameral) X(actnamenoe) \
-    X(actdescsus) X(actdescral) X(actdescnoe) X(monsterx) X(monstery)
+    X(actdescsus) X(actdescral) X(actdescnoe) X(monsterx) X(monstery) X(debug)
 
 static struct {
 #define DECLARE_ID(name) int32_t name;
@@ -68,6 +68,12 @@ static struct {
     BuiltinFunc stringWidth;
     NativeCallBinding charbox, drawFont, localization;
     BuiltinFunc keyboardCheck;
+    bool chapter5;
+    int32_t floweryObject, floradinnObject, netskieObject, writerObject, pinkObject, blueObject, yellowObject;
+    int32_t flowerclimbRoom, kitsuneTail;
+    int32_t phase, flowerArena, drawKitsuneTail, drawKitsuneIndex, reachedend;
+    int32_t mercyIds[6];
+    BuiltinFunc healthbar, textExtTransformed, textTransformed, toString;
 } cache;
 
 typedef struct {
@@ -142,11 +148,12 @@ static void battleMenuFont(const BattleDraw* draw) {
     RValue_free(&result);
 }
 
-static void battleDrawCost(const BattleDraw* draw, RValue cost, GMLReal x, bool showZero) {
+static void battleDrawCost(const BattleDraw* draw, RValue cost, GMLReal x, bool showZero, bool floorCost, bool hidden) {
     GMLReal max = RValue_toReal(GET_GLOBAL(draw, maxtension));
-    GMLReal percent = GMLReal_bankersRound((RValue_toReal(cost) / max) * (GMLReal)100);
+    GMLReal amount = (RValue_toReal(cost) / max) * (GMLReal)100;
+    GMLReal percent = floorCost ? GMLReal_floor(amount) : GMLReal_bankersRound(amount);
     SET_REAL(draw, thiscost, percent);
-    if (!showZero && percent <= 0) return;
+    if (hidden || (!showZero && percent <= 0)) return;
 
     char label[40];
     snprintf(label, sizeof(label), "%g%% TP", (double)percent);
@@ -338,11 +345,12 @@ static void battleDrawEnemies(const BattleDraw* draw, int32_t menu) {
 
         GMLReal mercyAmount = RValue_toReal(amount);
         if (mercyAmount >= 100) mercyAmount = 100;
-        SET_REAL(draw, mercyamt, mercyAmount);
+        if (cache.chapter5 && mercyAmount < 100) Instance_setSelfVar(draw->self, cache.mercyamt, amount);
+        else SET_REAL(draw, mercyamt, mercyAmount);
         if (hideMercy) continue;
 
-        GMLReal fraction = RValue_toReal(amount) / RValue_toReal(max);
-        GMLReal mercyPercent = GMLReal_ceil(fraction * 100);
+        GMLReal mercyPercent = cache.chapter5 ? GMLReal_bankersRound(RValue_toReal(amount))
+            : GMLReal_ceil((RValue_toReal(amount) / RValue_toReal(max)) * 100);
         if (mercyPercent > 100) mercyPercent = 100;
         bool cannot = battleEqual(draw, GMLArray_get(cannotSpare, i), 1);
         renderer->drawColor = (uint32_t)Color_lerp(BATTLE_ORANGE, 0x0000FF, 0.5f);
@@ -364,6 +372,15 @@ static void battleDrawEnemies(const BattleDraw* draw, int32_t menu) {
         }
     }
     SET_REAL(draw, i, 3);
+}
+
+static void battleSetCoord(const BattleDraw* draw, int32_t id, RValue value, int32_t page, int32_t choice) {
+    if (!cache.chapter5) {
+        Instance_setSelfVar(draw->self, id, RValue_makeReal(choice));
+        return;
+    }
+    if (page) value = value.type == RVALUE_INT32 ? RValue_makeInt32(value.int32 - 6) : RValue_makeReal(RValue_toReal(value) - 6);
+    Instance_setSelfVar(draw->self, id, value);
 }
 
 static bool battlePacifyGlow(const BattleDraw* draw) {
@@ -388,11 +405,13 @@ static void battleDrawSpells(const BattleDraw* draw) {
     bool legacy = battleEqual(draw, GMLArray_get(battleArray(GET_GLOBAL(draw, flag)), 34), 1);
     int32_t who = legacy
         ? RValue_toInt32(GMLArray_get(battleArray(GET_GLOBAL(draw, partyChar)), draw->turn)) : draw->turn;
-    SET_REAL(draw, thischar, who);
+    if (cache.chapter5) Instance_setSelfVar(draw->self, cache.thischar, legacy
+        ? GMLArray_get(battleArray(GET_GLOBAL(draw, partyChar)), draw->turn) : GET_GLOBAL(draw, charturn));
+    else SET_REAL(draw, thischar, who);
     int32_t choice = RValue_toInt32(battleChoice(draw, 2));
     int32_t page = choice > 5;
     choice -= page * 6;
-    SET_REAL(draw, spellcoord, choice);
+    battleSetCoord(draw, cache.spellcoord, battleChoice(draw, 2), page, choice);
     SET_REAL(draw, page, page);
     battleGridCursor(draw, choice, 230);
 
@@ -411,6 +430,8 @@ static void battleDrawSpells(const BattleDraw* draw) {
         specialColor = RValue_toColour(GMLArray_get(battleArray(GET_SELF(draw, hpcolorsoft)), character - 1));
     }
     Renderer* renderer = draw->renderer;
+    bool floweryLocked = cache.chapter5 && !legacy && battleObject(draw, cache.floweryObject) != nullptr &&
+        RValue_toBool(GET_SELF(draw, disablesusieralseiattack));
 
     for (int32_t i = 0; i < 3; ++i) {
         SET_REAL(draw, i, i);
@@ -421,29 +442,38 @@ static void battleDrawSpells(const BattleDraw* draw) {
             if (!legacy && !battleLess(draw, GMLArray_get(specialRow, slot), RValue_makeReal(1))) {
                 renderer->drawColor = specialColor;
             }
-            if (battleLess(draw, tension, GMLArray_get(costRow, slot))) {
+            bool cant = floweryLocked && battleEqual(draw, GMLArray_get(costRow, slot), 125);
+            bool pacifySpell = battleEqual(draw, GMLArray_get(spellRow, slot), 3) ||
+                battleEqual(draw, GMLArray_get(spellRow, slot), 8) ||
+                (cache.chapter5 && !legacy && battleEqual(draw, GMLArray_get(spellRow, slot), 13));
+            if (battleLess(draw, tension, GMLArray_get(costRow, slot)) || cant) {
                 renderer->drawColor = BATTLE_GRAY;
-            } else if ((!legacy || col == 0) && (battleEqual(draw, GMLArray_get(spellRow, slot), 3) ||
-                        battleEqual(draw, GMLArray_get(spellRow, slot), 8)) && battlePacifyGlow(draw)) {
+            } else if ((!legacy || col == 0) && pacifySpell && battlePacifyGlow(draw)) {
                 renderer->drawColor = cache.tiredColor;
             }
             battleDrawLabel(draw, GMLArray_get(nameRow, slot), draw->x + (col == 0 ? 30 : 260), y);
         }
     }
     SET_REAL(draw, i, 3);
+    if (cache.chapter5 && !legacy) SET_REAL(draw, iii, 12);
 
     int32_t slot = page * 6 + choice;
-    renderer->drawColor = BATTLE_GRAY;
-    battleDrawLabel(draw, GMLArray_get(battleRow(descriptions, who), slot),
-        draw->x + draw->spellOffset, draw->y + 375);
-    battleDrawCost(draw, GMLArray_get(costRow, slot), draw->x + draw->spellOffset, legacy);
+    RValue cost = GMLArray_get(costRow, slot);
+    bool hidden = floweryLocked && NativeScript_compareReals(GMLReal_floor((RValue_toReal(cost) /
+        RValue_toReal(GET_GLOBAL(draw, maxtension))) * (GMLReal)100), 50, draw->epsilon) == 0;
+    if (!hidden) {
+        renderer->drawColor = BATTLE_GRAY;
+        battleDrawLabel(draw, GMLArray_get(battleRow(descriptions, who), slot),
+            draw->x + draw->spellOffset, draw->y + 375);
+    }
+    battleDrawCost(draw, cost, draw->x + draw->spellOffset, legacy, cache.chapter5, hidden);
 }
 
 static void battleDrawItems(const BattleDraw* draw) {
     int32_t choice = RValue_toInt32(battleChoice(draw, 4));
     int32_t page = choice > 5;
     choice -= page * 6;
-    SET_REAL(draw, itemcoord, choice);
+    battleSetCoord(draw, cache.itemcoord, battleChoice(draw, 4), page, choice);
     SET_REAL(draw, page, page);
     battleGridCursor(draw, choice, draw->japanese ? 240 : 230);
 
@@ -479,11 +509,12 @@ static void battleDrawItems(const BattleDraw* draw) {
 
 static void battleDrawActs(const BattleDraw* draw) {
     int32_t choice = RValue_toInt32(battleChoice(draw, 9));
-    SET_REAL(draw, actcoord, choice);
+    battleSetCoord(draw, cache.actcoord, battleChoice(draw, 9), 0, choice);
     SET_REAL(draw, page, 0);
 
     int32_t character = RValue_toInt32(GMLArray_get(battleArray(GET_GLOBAL(draw, partyChar)), draw->turn));
     int32_t enemy = RValue_toInt32(GET_SELF(draw, thisenemy));
+    if (cache.chapter5) SET_REAL(draw, __acti, 6);
     int32_t ids[4][5] = {
         {cache.g_canact, cache.actcost, cache.g_actsimul, cache.g_actname, cache.g_actdesc},
         {cache.canactsus, cache.actcostsus, cache.actsimulsus, cache.actnamesus, cache.actdescsus},
@@ -497,10 +528,12 @@ static void battleDrawActs(const BattleDraw* draw) {
             source[j] = battleRow(Instance_getSelfVar(draw->globals, ids[character - 1][j]), enemy);
     }
     for (int32_t j = 0; j < 5; ++j) {
+        if (cache.chapter5 && j > 0 && (character < 1 || character > 4)) continue;
         RValue* destinationArray = IntRValueHashMap_getOrInsertUndefined(&draw->self->selfVars, destination[j]);
         draw->ctx->currentArrayOwner = (void*)(intptr_t)(BATTLE_ACT_OWNER + j);
         for (int32_t i = 0; i < 6; ++i) {
-            RValue value = (j == 0 && source[j] == nullptr) ? RValue_makeReal(0) : GMLArray_get(source[j], i);
+            RValue value = (j == 0 && source[j] == nullptr) ? (cache.chapter5 ? RValue_makeInt32(0) : RValue_makeReal(0))
+                : GMLArray_get(source[j], i);
             VM_setArrayElement(draw->ctx, destinationArray, i, value);
         }
     }
@@ -549,10 +582,11 @@ static void battleDrawActs(const BattleDraw* draw) {
 
         renderer->drawColor = cant ? BATTLE_GRAY : BATTLE_WHITE;
         GMLReal y = (draw->y + 375) + yOffset;
+        GMLReal headShift = cache.chapter5 && both ? 6 : 0;
         if (susie) Renderer_drawSpriteExt(renderer, cache.headSusie, 0,
-            (float)((draw->x + 30) + xOffset), (float)y, 1, 1, 0, susBlend, 1);
+            (float)(((draw->x + 30) - headShift) + xOffset), (float)y, 1, 1, 0, susBlend, 1);
         if (ralsei) Renderer_drawSpriteExt(renderer, cache.headRalsei, 0,
-            (float)((draw->x + (both ? 60 : 30)) + xOffset), (float)y, 1, 1, 0, susBlend, 1);
+            (float)(((draw->x + (both ? 60 : 30)) - headShift) + xOffset), (float)y, 1, 1, 0, susBlend, 1);
         if (noelle) Renderer_drawSpriteExt(renderer, cache.headNoelle, 0,
             (float)((draw->x + 30) + xOffset), (float)y, 1, 1, 0, noeBlend, 1);
 
@@ -569,6 +603,11 @@ static void battleDrawActs(const BattleDraw* draw) {
         GMLReal scale = (206 - charOffset) / width;
         if (scale > 1) scale = 1;
         if (scale < (GMLReal)0.5) scale = (GMLReal)0.5;
+        if (cache.chapter5 && i == 0 && !cant) {
+            Instance* floradinn = battleObject(draw, cache.floradinnObject);
+            if (floradinn != nullptr && battleEqual(draw, Instance_getSelfVar(floradinn, cache.flowerArena), 1))
+                renderer->drawColor = BATTLE_LIME;
+        }
         battleDrawText(draw, name.text, draw->x + 30 + charOffset + xOffset, y, scale);
         PreprocessedText_free(name);
     }
@@ -577,7 +616,7 @@ static void battleDrawActs(const BattleDraw* draw) {
     renderer->drawColor = BATTLE_GRAY;
     battleDrawLabel(draw, GMLArray_get(descriptions, choice), draw->x + 500, draw->y + 375);
     if (battleLess(draw, RValue_makeReal(0), GET_GLOBAL(draw, tensionselect))) {
-        battleDrawCost(draw, GMLArray_get(costs, choice), draw->x + 500, true);
+        battleDrawCost(draw, GMLArray_get(costs, choice), draw->x + 500, true, false, false);
     }
     battleFlashTarget(draw, GMLArray_get(battleArray(GET_GLOBAL(draw, monsterinstance)),
         RValue_toInt32(battleChoice(draw, 11))));
@@ -613,6 +652,7 @@ static void battleDrawParty(const BattleDraw* draw, int32_t menu) {
 }
 
 static void battleDrawActionHints(const BattleDraw* draw) {
+    if (cache.chapter5 && !battleEqual(draw, GET_GLOBAL(draw, debug), 1)) return;
     if (!battleEqual(draw, GMLArray_get(battleArray(GET_GLOBAL(draw, flag)), 34), 0) ||
         !battleEqual(draw, GET_GLOBAL(draw, myfight), 0)) return;
     int32_t menu = RValue_toInt32(GET_GLOBAL(draw, bmenuno));
@@ -733,6 +773,94 @@ static void battleDrawQueen(const BattleDraw* draw) {
     }
 }
 
+static GMLReal battleLerp(GMLReal a, GMLReal b, GMLReal t) {
+    GMLReal result = a + (b - a) * t;
+#ifdef USE_FLOAT_REALS
+    if (result == a && a != b) result = GMLReal_nextafter(a, b);
+#endif
+    return result;
+}
+
+static void battleDrawKitsuneTail(const BattleDraw* draw) {
+    Instance* netskie = battleObject(draw, cache.netskieObject);
+    Instance* writer = battleObject(draw, cache.writerObject);
+    if (netskie == nullptr || writer == nullptr ||
+        !battleEqual(draw, Instance_getSelfVar(netskie, cache.drawKitsuneTail), 1) ||
+        !battleEqual(draw, Instance_getSelfVar(writer, cache.reachedend), 1)) return;
+    Renderer_drawSpriteExt(draw->renderer, cache.kitsuneTail,
+        RValue_toInt32(Instance_getSelfVar(netskie, cache.drawKitsuneIndex)),
+        (float)(draw->x + 552), (float)(draw->y + 368), 2, 2, 0, BATTLE_WHITE, 1);
+    Instance** instances = draw->ctx->runner->instancesByObject[cache.netskieObject];
+    for (size_t i = 0; i < arrlenu(instances); ++i) {
+        if (!instances[i]->active) continue;
+        GMLReal index = RValue_toReal(Instance_getSelfVar(instances[i], cache.drawKitsuneIndex));
+        Instance_setSelfVar(instances[i], cache.drawKitsuneIndex, RValue_makeReal(index + (GMLReal)1 / (GMLReal)3));
+    }
+}
+
+static void battleCallText(const BattleDraw* draw, BuiltinFunc func, GMLReal x, GMLReal y, RValue text,
+    bool ext, GMLReal scaleX, GMLReal scaleY) {
+    RValue args[] = {RValue_makeReal(x), RValue_makeReal(y), text, RValue_makeReal(9999), RValue_makeReal(9999),
+        RValue_makeReal(scaleX), RValue_makeReal(scaleY), RValue_makeReal(0)};
+    if (!ext) {
+        args[3] = RValue_makeReal(scaleX);
+        args[4] = RValue_makeReal(scaleY);
+        args[5] = RValue_makeReal(0);
+    }
+    RValue result = func(draw->ctx, args, ext ? 8 : 6);
+    RValue_free(&result);
+}
+
+static void battleDrawFloweryMercy(const BattleDraw* draw) {
+    if (!battleEqual(draw, GET_GLOBAL(draw, myfight), 0)) return;
+    int32_t menu = RValue_toInt32(GET_GLOBAL(draw, bmenuno));
+    if (menu != 1 && menu != 3 && menu != 11 && menu != 12 && menu != 13) return;
+    Instance* flowery = battleObject(draw, cache.floweryObject);
+    if (flowery == nullptr) return;
+
+    static const char* const names[6] = {"Aqua", "Seth", "Orange", "Green", "Blue", "Yellow"};
+    static const char* const keys[6] = {
+        "obj_battlecontroller_slash_Draw_0_gml_787_0", "obj_battlecontroller_slash_Draw_0_gml_795_0",
+        "obj_battlecontroller_slash_Draw_0_gml_805_0", "obj_battlecontroller_slash_Draw_0_gml_813_0",
+        "obj_battlecontroller_slash_Draw_0_gml_823_0", "obj_battlecontroller_slash_Draw_0_gml_831_0",
+    };
+    Renderer* renderer = draw->renderer;
+    GMLCamera* camera = Runner_getCameraForView(draw->ctx->runner, 0);
+    GMLReal viewX = camera != nullptr ? (GMLReal)camera->viewX : -1;
+    GMLReal viewY = camera != nullptr ? (GMLReal)camera->viewY : -1;
+    uint32_t barColor = (uint32_t)Color_lerp(BATTLE_ORANGE, 0x0000FF, 0.5f);
+    GMLReal mercyWidth = draw->japanese ? 0.5 : 1.0;
+    GMLReal phase = RValue_toReal(Instance_getSelfVar(flowery, cache.phase));
+    for (int32_t p = 3; p <= 5; ++p) {
+        if (NativeScript_compareReals(phase, p, draw->epsilon) != 0) continue;
+        for (int32_t row = 0; row < 2; ++row) {
+            int32_t index = (p - 3) * 2 + row;
+            GMLReal offset = row * 32;
+            RValue mercy = Instance_getSelfVar(flowery, cache.mercyIds[index]);
+            renderer->drawColor = BATTLE_GRAY;
+            RValue name = battleLocalize(draw, names[index], keys[index]);
+            battleCallText(draw, cache.textExtTransformed, viewX + 80, viewY + 407 + offset, name, true, 1, 1);
+            RValue_free(&name);
+            RValue bar[] = {RValue_makeReal(viewX + 520), RValue_makeReal(viewY + 418 + offset - 5),
+                RValue_makeReal(viewX + 600), RValue_makeReal(viewY + 433 + offset - 5), mercy,
+                RValue_makeReal(barColor), RValue_makeReal(BATTLE_YELLOW), RValue_makeReal(BATTLE_YELLOW),
+                RValue_makeReal(0), RValue_makeReal(1), RValue_makeReal(0)};
+            RValue result = cache.healthbar(draw->ctx, bar, 11);
+            RValue_free(&result);
+            renderer->drawColor = BATTLE_WHITE;
+            RValue label = battleLocalize(draw, "MERCY", "obj_battlecontroller_slash_Draw_0_gml_208_0");
+            battleCallText(draw, cache.textTransformed, viewX + 524, viewY + 397 + offset, label, false, mercyWidth, 0.5);
+            RValue_free(&label);
+            renderer->drawColor = BATTLE_MAROON;
+            RValue number = cache.toString(draw->ctx, &mercy, 1);
+            char text[64];
+            snprintf(text, sizeof(text), "%s%%", number.type == RVALUE_STRING && number.string != nullptr ? number.string : "");
+            RValue_free(&number);
+            battleCallText(draw, cache.textTransformed, viewX + 524, viewY + 413 + offset, RValue_makeString(text), false, 1, 0.5);
+        }
+    }
+}
+
 static void battleDrawPanel(const BattleDraw* draw) {
     GMLReal bp = RValue_toReal(GET_SELF(draw, bp));
     GMLReal bpy = RValue_toReal(GET_SELF(draw, bpy));
@@ -764,6 +892,16 @@ static void battleDrawPanel(const BattleDraw* draw) {
         }
         SET_REAL(draw, bp, bp);
     }
+    if (cache.chapter5 && battleEqual(draw, GET_GLOBAL(draw, chapter), 5)) {
+        if (battleEqual(draw, GET_SELF(draw, hidebattleui), 1)) {
+            bp = battleLerp(bp, 0, (GMLReal)0.3);
+            SET_REAL(draw, bp, bp);
+        }
+        if (draw->ctx->runner->currentRoomIndex == cache.flowerclimbRoom) {
+            bp = battleLerp(bp, 0, (GMLReal)0.3);
+            SET_REAL(draw, bp, bp);
+        }
+    }
 
     Renderer* renderer = draw->renderer;
     GMLReal left = draw->x - 10, right = draw->x + 700;
@@ -781,6 +919,16 @@ static bool battlecontrollerDraw(VMContext* ctx, RValue* outResult) {
     Runner* runner = ctx->runner;
     Instance* self = ctx->currentCallFrame->self;
     if (self == nullptr || runner->renderer == nullptr) return false;
+    if (cache.chapter5) {
+        const int32_t special[3] = {cache.pinkObject, cache.blueObject, cache.yellowObject};
+        for (int32_t i = 0; i < 3; ++i) {
+            if (special[i] < 0) continue;
+            Instance** instances = runner->instancesByObject[special[i]];
+            for (size_t j = 0; j < arrlenu(instances); ++j) {
+                if (instances[j]->active) return false;
+            }
+        }
+    }
 
     GMLCamera* camera = Runner_getCameraForView(runner, 0);
     BattleDraw draw = {
@@ -832,6 +980,10 @@ static bool battlecontrollerDraw(VMContext* ctx, RValue* outResult) {
         }
     }
     battleDrawActionHints(&draw);
+    if (cache.chapter5 && battleEqual(&draw, GET_GLOBAL(&draw, chapter), 5)) {
+        battleDrawKitsuneTail(&draw);
+        battleDrawFloweryMercy(&draw);
+    }
     battleDrawQueen(&draw);
     *outResult = RValue_makeUndefined();
     return true;
@@ -847,7 +999,9 @@ static int32_t battleSpriteID(const DataWin* dataWin, const char* name) {
 
 void NativeChapter2BattlecontrollerDraw_register(VMContext* ctx) {
     const char* title = ctx->dataWin->gen8.displayName;
-    if (title == nullptr || strcmp(title, "DELTARUNE Chapter 2") != 0 ||
+    if (title == nullptr) return;
+    cache.chapter5 = strcmp(title, "DELTARUNE Chapter 5") == 0;
+    if ((!cache.chapter5 && strcmp(title, "DELTARUNE Chapter 2") != 0) ||
         !DataWin_isVersionAtLeast(ctx->dataWin, 2, 3, 1, 0)) return;
 
     cache.charbox = (NativeCallBinding)NATIVE_CALL_BINDING_INIT;
@@ -859,6 +1013,14 @@ void NativeChapter2BattlecontrollerDraw_register(VMContext* ctx) {
         !NativeScript_canCall(ctx, &cache.charbox, "gml_Script_scr_charbox") ||
         !NativeScript_canCall(ctx, &cache.drawFont, "gml_Script_scr_84_set_draw_font") ||
         !NativeScript_canCall(ctx, &cache.localization, "gml_Script_stringsetloc")) return;
+    if (cache.chapter5) {
+        cache.healthbar = VM_findBuiltin(ctx, "draw_healthbar");
+        cache.textExtTransformed = VM_findBuiltin(ctx, "draw_text_ext_transformed");
+        cache.textTransformed = VM_findBuiltin(ctx, "draw_text_transformed");
+        cache.toString = VM_findBuiltin(ctx, "string");
+        if (cache.healthbar == nullptr || cache.textExtTransformed == nullptr ||
+            cache.textTransformed == nullptr || cache.toString == nullptr) return;
+    }
     if (!VM_registerNativeScript(ctx, "gml_Object_obj_battlecontroller_Draw_0", battlecontrollerDraw)) return;
 
 #define RESOLVE_SELF(name) cache.name = NativeScript_getSelfVarID(ctx, #name);
@@ -884,6 +1046,13 @@ void NativeChapter2BattlecontrollerDraw_register(VMContext* ctx) {
     cache.queenObject = -1;
     cache.berdlyObject = -1;
     cache.spamtonObject = -1;
+    cache.floweryObject = -1;
+    cache.floradinnObject = -1;
+    cache.netskieObject = -1;
+    cache.writerObject = -1;
+    cache.pinkObject = -1;
+    cache.blueObject = -1;
+    cache.yellowObject = -1;
     for (uint32_t i = 0; i < ctx->dataWin->objt.count; ++i) {
         const GameObject* object = &ctx->dataWin->objt.objects[i];
         if (!object->present) continue;
@@ -892,7 +1061,29 @@ void NativeChapter2BattlecontrollerDraw_register(VMContext* ctx) {
         else if (strcmp(name, "obj_queen_enemy") == 0) cache.queenObject = (int32_t)i;
         else if (strcmp(name, "obj_berdlyplug_enemy") == 0) cache.berdlyObject = (int32_t)i;
         else if (strcmp(name, "obj_spamton_neo_enemy") == 0) cache.spamtonObject = (int32_t)i;
+        else if (strcmp(name, "obj_flowery_enemy") == 0) cache.floweryObject = (int32_t)i;
+        else if (strcmp(name, "obj_floradinn_enemy") == 0) cache.floradinnObject = (int32_t)i;
+        else if (strcmp(name, "obj_netskie_enemy") == 0) cache.netskieObject = (int32_t)i;
+        else if (strcmp(name, "obj_writer") == 0) cache.writerObject = (int32_t)i;
+        else if (strcmp(name, "obj_pink_enemy") == 0) cache.pinkObject = (int32_t)i;
+        else if (strcmp(name, "obj_blue_enemy") == 0) cache.blueObject = (int32_t)i;
+        else if (strcmp(name, "obj_yellow_enemy") == 0) cache.yellowObject = (int32_t)i;
     }
+    cache.flowerclimbRoom = -1;
+    for (uint32_t i = 0; i < ctx->dataWin->room.count; ++i) {
+        if (strcmp(ctx->dataWin->room.rooms[i].name, "room_dw_fcastle_flowerclimb") == 0) {
+            cache.flowerclimbRoom = (int32_t)i;
+            break;
+        }
+    }
+    cache.kitsuneTail = battleSpriteID(ctx->dataWin, "spr_kitsune_tail_check2");
+    cache.phase = NativeScript_getSelfVarID(ctx, "phase");
+    cache.flowerArena = NativeScript_getSelfVarID(ctx, "flowery_arena");
+    cache.drawKitsuneTail = NativeScript_getSelfVarID(ctx, "draw_kitsune_tail");
+    cache.drawKitsuneIndex = NativeScript_getSelfVarID(ctx, "draw_kitsune_index");
+    cache.reachedend = NativeScript_getSelfVarID(ctx, "reachedend");
+    static const char* const mercyNames[6] = {"aqua_mercy", "purple_mercy", "orange_mercy", "green_mercy", "blue_mercy", "yellow_mercy"};
+    for (int32_t i = 0; i < 6; ++i) cache.mercyIds[i] = NativeScript_getSelfVarID(ctx, mercyNames[i]);
     cache.savemeactcon = NativeScript_getSelfVarID(ctx, "savemeactcon");
     cache.shieldhp = NativeScript_getSelfVarID(ctx, "shieldhp");
     cache.shieldacthp = NativeScript_getSelfVarID(ctx, "shieldacthp");

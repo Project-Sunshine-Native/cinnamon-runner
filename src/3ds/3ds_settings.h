@@ -16,6 +16,12 @@ typedef enum {
 } N3DSScalingMode;
 
 typedef enum {
+    N3DS_TOGGLE_AUTO,
+    N3DS_TOGGLE_OFF,
+    N3DS_TOGGLE_ON,
+} N3DSAutoToggle;
+
+typedef enum {
     N3DS_LAUNCHER_DELTARUNE,
     N3DS_LAUNCHER_BASIC,
     N3DS_LAUNCHER_DEVICE,
@@ -35,6 +41,9 @@ typedef struct {
     int32_t debugLogEnabled;
     int32_t cacheAtlas;
     int32_t atlasTextureCacheMb;
+    int32_t roomPreload;
+    int32_t soundBankStreaming;
+    int32_t cacheMusic;
     int32_t osType;
     int32_t keyMappings[N3DS_KEY_MAPPING_COUNT];
 } N3DSRunnerSettings;
@@ -67,7 +76,7 @@ typedef struct {
     const char* const* choices;
 } N3DSSetting;
 
-enum { N3DS_GAME_SETTING_COUNT = 8, N3DS_DEV_SETTING_COUNT = 5, N3DS_LAUNCHER_SETTING_COUNT = 7 };
+enum { N3DS_GAME_SETTING_COUNT = 8, N3DS_DEV_SETTING_COUNT = 8, N3DS_LAUNCHER_SETTING_COUNT = 7 };
 extern const N3DSKeyBinding N3DS_KEY_BINDINGS[N3DS_KEY_MAPPING_COUNT];
 extern const N3DSSetting N3DS_GAME_SETTINGS[N3DS_GAME_SETTING_COUNT + N3DS_DEV_SETTING_COUNT];
 extern const N3DSSetting N3DS_LAUNCHER_SETTINGS[N3DS_LAUNCHER_SETTING_COUNT];

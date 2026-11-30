@@ -18,7 +18,7 @@
     X(px) X(py) X(wspeed) X(disableslow) X(xmeet) X(ymeet) X(xymeet) X(g) X(mvd) X(i) X(j) \
     X(boundaryup) X(dmgnoise) X(canmove) X(color) X(remove_slow_z_buffer) \
     X(chargeshot_delay) X(z_hold) X(z_hold_f) X(z_charge) X(chargeshot_sound) \
-    X(chargeshotcount) X(bigshot) X(part) X(f)
+    X(chargeshotcount) X(bigshot) X(part) X(f) X(box_factor) X(grav_h) X(dash_h)
 
 #define HEART_GLOBAL_VARS(X) X(input_held) X(input_released) X(flag) X(inv) X(heartx) X(hearty) X(chapter)
 
@@ -33,6 +33,8 @@ static struct {
     int32_t big, trail;
     NativeCallBinding soundStop, soundPlay, soundLoop, soundPitch, soundVolume;
     NativeCallBinding buttonPressed, random;
+    bool chapter5;
+    int32_t purpleAimObject, purpleControlsObject;
 } cache;
 
 typedef struct {
@@ -333,11 +335,23 @@ static void heartYellowSoul(VMContext* ctx, Instance* self, GMLArray* held, GMLA
     HEART_SET(self, z_hold, holdFrames * 2);
 }
 
+static bool heartAnyActive(Runner* runner, int32_t objectIndex) {
+    if (objectIndex < 0) return false;
+    Instance** instances = runner->instancesByObject[objectIndex];
+    for (size_t i = 0; i < arrlenu(instances); ++i) {
+        if (instances[i]->active) return true;
+    }
+    return false;
+}
+
 static bool heartStep(VMContext* ctx, RValue* outResult) {
     Instance* self = ctx->currentCallFrame->self;
     if (self == nullptr) return false;
     Instance* global = ctx->globalScopeInstance;
     Runner* runner = ctx->runner;
+    if (cache.chapter5 && (HEART_REAL(self, color) != 0 || HEART_REAL(self, box_factor) != 0 ||
+        HEART_REAL(self, grav_h) != 0 || HEART_REAL(self, dash_h) != 0 ||
+        heartAnyActive(runner, cache.purpleAimObject))) return false;
     RValue inputHeld = HEART_GET(global, input_held);
     GMLArray* held = inputHeld.type == RVALUE_ARRAY ? inputHeld.array : nullptr;
     HeartMove move = {
@@ -375,6 +389,10 @@ static bool heartStep(VMContext* ctx, RValue* outResult) {
     }
     if (HEART_REAL(self, color) == 0)
         HEART_SET(self, remove_slow_z_buffer, HEART_REAL(self, remove_slow_z_buffer) + (GMLReal)0.5);
+    if (cache.chapter5) {
+        HEART_SET(self, px, move.px);
+        HEART_SET(self, py, move.py);
+    }
 
     heartResolveWalls(&move);
 
@@ -386,12 +404,16 @@ static bool heartStep(VMContext* ctx, RValue* outResult) {
     GMLReal right = (viewX + 640) - spriteWidth;
     GMLReal bottom = (viewY + 320) - spriteHeight;
     GMLReal boundary = HEART_REAL(self, boundaryup);
-    if (heartCompare(&move, self->x + move.px, right) >= 0) move.px = right - self->x;
-    if (heartCompare(&move, self->x + move.px, 0) <= 0) move.px = -self->x;
-    if (heartCompare(&move, self->y + move.py, 0) <= 0) move.py = -self->y;
-    if (heartCompare(&move, self->y + move.py, bottom + boundary) >= 0) move.py = (bottom - self->y) + boundary;
-    HEART_SET(self, px, move.px);
-    HEART_SET(self, py, move.py);
+    if (!cache.chapter5 || !heartAnyActive(runner, cache.purpleControlsObject)) {
+        if (heartCompare(&move, self->x + move.px, right) >= 0) move.px = right - self->x;
+        if (heartCompare(&move, self->x + move.px, 0) <= 0) move.px = -self->x;
+        if (heartCompare(&move, self->y + move.py, 0) <= 0) move.py = -self->y;
+        if (heartCompare(&move, self->y + move.py, bottom + boundary) >= 0) move.py = (bottom - self->y) + boundary;
+    }
+    if (!cache.chapter5) {
+        HEART_SET(self, px, move.px);
+        HEART_SET(self, py, move.py);
+    }
     heartPosition(&move, BUILTIN_VAR_X, "x", self->x + move.px);
     heartPosition(&move, BUILTIN_VAR_Y, "y", self->y + move.py);
 
@@ -423,7 +445,9 @@ static bool heartStep(VMContext* ctx, RValue* outResult) {
 
 void NativeChapter2HeartStep_register(VMContext* ctx) {
     const char* title = ctx->dataWin->gen8.displayName;
-    if (title == nullptr || strcmp(title, "DELTARUNE Chapter 2") != 0 ||
+    if (title == nullptr) return;
+    cache.chapter5 = strcmp(title, "DELTARUNE Chapter 5") == 0;
+    if ((!cache.chapter5 && strcmp(title, "DELTARUNE Chapter 2") != 0) ||
         !DataWin_isVersionAtLeast(ctx->dataWin, 2, 3, 1, 0)) return;
 
     cache.wallObject = -1;
@@ -437,6 +461,8 @@ void NativeChapter2HeartStep_register(VMContext* ctx) {
     cache.chargeSound = -1;
     cache.chargeFireSound = -1;
     cache.starSound = -1;
+    cache.purpleAimObject = -1;
+    cache.purpleControlsObject = -1;
     for (uint32_t i = 0; i < ctx->dataWin->objt.count; ++i) {
         const GameObject* object = &ctx->dataWin->objt.objects[i];
         if (!object->present) continue;
@@ -445,6 +471,8 @@ void NativeChapter2HeartStep_register(VMContext* ctx) {
         else if (strcmp(object->name, "obj_spamton_neo_enemy") == 0) cache.enemyObject = (int32_t)i;
         else if (strcmp(object->name, "obj_supercharge_end") == 0) cache.superchargeEnd = (int32_t)i;
         else if (strcmp(object->name, "obj_yheart_sneo_particle") == 0) cache.particleObject = (int32_t)i;
+        else if (strcmp(object->name, "obj_purple_aim_attack") == 0) cache.purpleAimObject = (int32_t)i;
+        else if (strcmp(object->name, "obj_purplecontrols") == 0) cache.purpleControlsObject = (int32_t)i;
     }
     for (uint32_t i = 0; i < ctx->dataWin->sond.count; ++i) {
         const Sound* sound = &ctx->dataWin->sond.sounds[i];
@@ -470,10 +498,10 @@ void NativeChapter2HeartStep_register(VMContext* ctx) {
     cache.soundVolume = (NativeCallBinding)NATIVE_CALL_BINDING_INIT;
     cache.buttonPressed = (NativeCallBinding)NATIVE_CALL_BINDING_INIT;
     cache.random = (NativeCallBinding)NATIVE_CALL_BINDING_INIT;
-    if (cache.wallObject < 0 || cache.hurtSound < 0 || cache.shotObject < 0 ||
-        cache.enemyObject < 0 || cache.superchargeEnd < 0 || cache.particleObject < 0 ||
-        cache.bigshotSprite < 0 || cache.shotSound < 0 || cache.chargeSound < 0 ||
-        cache.chargeFireSound < 0 || cache.starSound < 0 ||
+    bool yellowAssets = cache.shotObject >= 0 && cache.enemyObject >= 0 && cache.superchargeEnd >= 0 &&
+        cache.particleObject >= 0 && cache.bigshotSprite >= 0 && cache.shotSound >= 0 &&
+        cache.chargeSound >= 0 && cache.chargeFireSound >= 0 && cache.starSound >= 0;
+    if (cache.wallObject < 0 || cache.hurtSound < 0 || (!cache.chapter5 && !yellowAssets) ||
         !NativeScript_canCall(ctx, &cache.soundStop, "gml_Script_snd_stop") ||
         !NativeScript_canCall(ctx, &cache.soundPlay, "gml_Script_snd_play") ||
         !NativeScript_canCall(ctx, &cache.soundLoop, "gml_Script_snd_loop") ||
