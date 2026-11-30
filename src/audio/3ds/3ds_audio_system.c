@@ -38,6 +38,13 @@
 #define N3DS_AUDIO_FILE_BUFFER_SIZE (128u * 1024u)
 #define N3DS_DSP_FIRMWARE_PATH "sdmc:/3ds/dspfirm.cdc"
 #define N3DS_DSP_MIN_FIRMWARE_SIZE (4u * 1024u)
+#define N3DS_SOUND_CACHE_SLOTS 64
+#define N3DS_SOUND_CACHE_BYTES (1024u * 1024u)
+#define N3DS_SOUND_CACHE_MAX_ENTRY_BYTES (128u * 1024u)
+#define N3DS_MUSIC_CACHE_SLOTS 16
+#define N3DS_OLD3DS_MUSIC_CACHE_BYTES (8u * 1024u * 1024u)
+#define N3DS_NEW3DS_MUSIC_CACHE_BYTES (32u * 1024u * 1024u)
+#define N3DS_MUSIC_CACHE_HEAP_RESERVE_BYTES (6u * 1024u * 1024u)
 
 typedef struct {
     uint8_t predictorScale;
@@ -70,6 +77,20 @@ typedef enum {
     N3DS_STREAM_FORMAT_PCM_WAV,
     N3DS_STREAM_FORMAT_ARCHIVE,
 } N3DSStreamFormat;
+
+typedef struct {
+    char* path;
+    uint8_t* data;
+    uint32_t size;
+    uint32_t refs;
+    uint64_t lastUse;
+} N3DSMusicCacheEntry;
+
+typedef struct {
+    const uint8_t* data;
+    uint32_t size;
+    uint32_t position;
+} N3DSMemoryFile;
 
 typedef struct {
     bool active;
@@ -137,11 +158,20 @@ typedef struct {
     uint32_t currentSample;
     uint32_t streamGeneration;
     N3DSAsyncStreamFill asyncFill;
+    N3DSMusicCacheEntry* musicCacheEntry;
+    N3DSMemoryFile memoryFile;
     u64 playbackStartTick;
     u64 playbackReleaseTick;
 } N3DSSoundInstance;
 
 typedef SbkEntry N3DSPackedSoundBankEntry;
+
+typedef struct {
+    int32_t soundIndex;
+    uint8_t* data;
+    uint32_t size;
+    uint64_t lastUse;
+} N3DSSoundCacheEntry;
 
 struct N3DSAudioSystem {
     AudioSystem base;
@@ -168,6 +198,15 @@ struct N3DSAudioSystem {
     uint32_t packedSoundBankSize;
     N3DSPackedSoundBankEntry* packedSoundBankEntries;
     uint32_t packedSoundBankEntryCount;
+    bool streamSoundBank;
+    FILE* soundBankFile;
+    N3DSSoundCacheEntry soundCache[N3DS_SOUND_CACHE_SLOTS];
+    uint32_t soundCacheBytes;
+    uint64_t soundCacheClock;
+    bool cacheMusic;
+    N3DSMusicCacheEntry musicCache[N3DS_MUSIC_CACHE_SLOTS];
+    uint32_t musicCacheBytes;
+    uint64_t musicCacheClock;
     StreamedBank streamedBank;
 };
 
@@ -296,9 +335,197 @@ static void* n3ds_audioLinearAlloc(size_t size) {
     return data;
 }
 
+static void n3ds_audioCacheSoundData(
+    N3DSAudioSystem* audio, int32_t soundIndex, const uint8_t* data, uint32_t size) {
+    if (size == 0u || size > N3DS_SOUND_CACHE_MAX_ENTRY_BYTES) return;
+    N3DSSoundCacheEntry* slot = NULL;
+    while (slot == NULL || audio->soundCacheBytes + size > N3DS_SOUND_CACHE_BYTES) {
+        N3DSSoundCacheEntry* oldest = NULL;
+        slot = NULL;
+        repeat(N3DS_SOUND_CACHE_SLOTS, i) {
+            N3DSSoundCacheEntry* entry = &audio->soundCache[i];
+            if (entry->data == NULL) {
+                if (slot == NULL) slot = entry;
+                continue;
+            }
+            if (oldest == NULL || entry->lastUse < oldest->lastUse) oldest = entry;
+        }
+        if (slot != NULL && audio->soundCacheBytes + size <= N3DS_SOUND_CACHE_BYTES) break;
+        if (oldest == NULL) return;
+        audio->soundCacheBytes -= oldest->size;
+        free(oldest->data);
+        oldest->data = NULL;
+        oldest->size = 0u;
+    }
+    uint8_t* copy = malloc(size);
+    if (copy == NULL) return;
+    memcpy(copy, data, size);
+    slot->soundIndex = soundIndex;
+    slot->data = copy;
+    slot->size = size;
+    slot->lastUse = ++audio->soundCacheClock;
+    audio->soundCacheBytes += size;
+}
+
+static uint8_t* n3ds_audioReadSoundData(
+    N3DSAudioSystem* audio, int32_t soundIndex, uint32_t* outSize) {
+    if (outSize != NULL) *outSize = 0;
+    const N3DSPackedSoundBankEntry* entry = n3ds_audioGetSoundEntry(audio, soundIndex);
+    if (entry == NULL || entry->size == 0u || audio->soundBankFile == NULL) return NULL;
+    if (entry->offset >= audio->packedSoundBankSize) return NULL;
+    if (entry->size > audio->packedSoundBankSize - entry->offset) return NULL;
+
+    uint8_t* data = n3ds_audioLinearAlloc(entry->size);
+    if (data == NULL) return NULL;
+    N3DSSoundCacheEntry* cached = NULL;
+    repeat(N3DS_SOUND_CACHE_SLOTS, i) {
+        if (audio->soundCache[i].data != NULL && audio->soundCache[i].soundIndex == soundIndex) {
+            cached = &audio->soundCache[i];
+            break;
+        }
+    }
+    if (cached != NULL && cached->size == entry->size) {
+        memcpy(data, cached->data, entry->size);
+        cached->lastUse = ++audio->soundCacheClock;
+    } else {
+        if (fseek(audio->soundBankFile, (long)entry->offset, SEEK_SET) != 0 ||
+            fread(data, 1, entry->size, audio->soundBankFile) != entry->size) {
+            linearFree(data);
+            return NULL;
+        }
+        n3ds_audioCacheSoundData(audio, soundIndex, data, entry->size);
+    }
+    DSP_FlushDataCache(data, entry->size);
+    if (outSize != NULL) *outSize = entry->size;
+    return data;
+}
+
+static void n3ds_audioFreeMusicCacheEntry(N3DSAudioSystem* audio, N3DSMusicCacheEntry* entry) {
+    audio->musicCacheBytes -= entry->size;
+    free(entry->data);
+    free(entry->path);
+    memset(entry, 0, sizeof(*entry));
+}
+
+static bool n3ds_audioEvictMusicCache(N3DSAudioSystem* audio) {
+    N3DSMusicCacheEntry* oldest = NULL;
+    repeat(N3DS_MUSIC_CACHE_SLOTS, i) {
+        N3DSMusicCacheEntry* entry = &audio->musicCache[i];
+        if (entry->data == NULL || entry->refs > 0u) continue;
+        if (oldest == NULL || entry->lastUse < oldest->lastUse) oldest = entry;
+    }
+    if (oldest == NULL) return false;
+    n3ds_audioFreeMusicCacheEntry(audio, oldest);
+    return true;
+}
+
+static N3DSMusicCacheEntry* n3ds_audioAcquireMusic(N3DSAudioSystem* audio, const char* path) {
+    if (!audio->cacheMusic || path == NULL) return NULL;
+    repeat(N3DS_MUSIC_CACHE_SLOTS, i) {
+        N3DSMusicCacheEntry* entry = &audio->musicCache[i];
+        if (entry->data != NULL && strcmp(entry->path, path) == 0) {
+            entry->refs += 1u;
+            entry->lastUse = ++audio->musicCacheClock;
+            return entry;
+        }
+    }
+
+    FILE* file = fopen(path, "rb");
+    if (file == NULL) return NULL;
+    setvbuf(file, NULL, _IONBF, 0);
+    uint32_t size = 0;
+    if (!n3ds_audioGetFileSize(file, &size)) {
+        fclose(file);
+        return NULL;
+    }
+    uint32_t budget = n3ds_isNew3DSMode() ? N3DS_NEW3DS_MUSIC_CACHE_BYTES
+                                          : N3DS_OLD3DS_MUSIC_CACHE_BYTES;
+    if (size > budget) {
+        fclose(file);
+        return NULL;
+    }
+
+    N3DSMusicCacheEntry* slot = NULL;
+    while (true) {
+        slot = NULL;
+        repeat(N3DS_MUSIC_CACHE_SLOTS, i) {
+            if (audio->musicCache[i].data == NULL) {
+                slot = &audio->musicCache[i];
+                break;
+            }
+        }
+        bool fits = slot != NULL && audio->musicCacheBytes + size <= budget &&
+            n3ds_getFreeHeapBytes() >= size + N3DS_MUSIC_CACHE_HEAP_RESERVE_BYTES;
+        if (fits) break;
+        if (!n3ds_audioEvictMusicCache(audio)) {
+            fclose(file);
+            return NULL;
+        }
+    }
+
+    uint8_t* data = malloc(size);
+    if (data == NULL || fread(data, 1, size, file) != size) {
+        free(data);
+        fclose(file);
+        return NULL;
+    }
+    fclose(file);
+    slot->path = safeStrdup(path);
+    slot->data = data;
+    slot->size = size;
+    slot->refs = 1u;
+    slot->lastUse = ++audio->musicCacheClock;
+    audio->musicCacheBytes += size;
+    return slot;
+}
+
+static void n3ds_audioReleaseMusic(N3DSMusicCacheEntry* entry) {
+    if (entry != NULL && entry->refs > 0u) entry->refs -= 1u;
+}
+
+static size_t n3ds_audioMemoryRead(void* out, size_t size, size_t count, void* context) {
+    N3DSMemoryFile* file = context;
+    if (out == NULL || file == NULL || size == 0u || file->position >= file->size) return 0u;
+    size_t available = (file->size - file->position) / size;
+    if (count > available) count = available;
+    memcpy(out, file->data + file->position, count * size);
+    file->position += (uint32_t)(count * size);
+    return count;
+}
+
+static int n3ds_audioMemorySeek(void* context, ogg_int64_t offset, int whence) {
+    N3DSMemoryFile* file = context;
+    if (file == NULL) return -1;
+    int64_t base;
+    switch (whence) {
+    case SEEK_SET:
+        base = 0;
+        break;
+    case SEEK_CUR:
+        base = file->position;
+        break;
+    case SEEK_END:
+        base = file->size;
+        break;
+    default:
+        return -1;
+    }
+    int64_t target = base + offset;
+    if (target < 0 || target > (int64_t)file->size) return -1;
+    file->position = (uint32_t)target;
+    return 0;
+}
+
+static long n3ds_audioMemoryTell(void* context) {
+    N3DSMemoryFile* file = context;
+    return file != NULL ? (long)file->position : -1;
+}
+
 static bool n3ds_audioLoadSoundBank(N3DSAudioSystem* audio) {
     if (audio == NULL || audio->fileSystem == NULL) return false;
-    if (audio->packedSoundBankData != NULL && audio->packedSoundBankEntries != NULL) return true;
+    if (audio->packedSoundBankEntries != NULL &&
+        (audio->packedSoundBankData != NULL || audio->soundBankFile != NULL))
+        return true;
 
     char* path = audio->fileSystem->vtable->resolvePath(audio->fileSystem, "audio/sound_bank.bin");
     if (path == NULL) return false;
@@ -330,22 +557,31 @@ static bool n3ds_audioLoadSoundBank(N3DSAudioSystem* audio) {
     entries = safeCalloc(entryCount, sizeof(N3DSPackedSoundBankEntry));
     if (!Sbk_parseEntries(tableData, &bankHeader, bankSize, entries)) goto cleanup;
 
-    if (fseek(file, 0, SEEK_SET) != 0) goto cleanup;
-    bankData = n3ds_audioLinearAlloc(bankSize);
-    if (bankData == NULL) goto cleanup;
-    if (fread(bankData, 1, bankSize, file) != bankSize) goto cleanup;
-    DSP_FlushDataCache(bankData, bankSize);
+    if (audio->streamSoundBank) {
+        fclose(file);
+        file = NULL;
+        FILE* bankFile = fopen(path, "rb");
+        if (bankFile == NULL) goto cleanup;
+        setvbuf(bankFile, NULL, _IONBF, 0);
+        audio->soundBankFile = bankFile;
+    } else {
+        if (fseek(file, 0, SEEK_SET) != 0) goto cleanup;
+        bankData = n3ds_audioLinearAlloc(bankSize);
+        if (bankData == NULL) goto cleanup;
+        if (fread(bankData, 1, bankSize, file) != bankSize) goto cleanup;
+        DSP_FlushDataCache(bankData, bankSize);
+        audio->packedSoundBankData = bankData;
+        bankData = NULL;
+    }
 
-    audio->packedSoundBankData = bankData;
     audio->packedSoundBankSize = bankSize;
     audio->packedSoundBankEntries = entries;
     audio->packedSoundBankEntryCount = entryCount;
-    path = NULL;
-    bankData = NULL;
     entries = NULL;
     loaded = true;
-    logEvent("audio_bank", "loaded version=%lu entries=%lu sizeKB=%lu", (unsigned long)SBK_VERSION,
-        (unsigned long)entryCount, (unsigned long)(bankSize / 1024u));
+    logEvent("audio_bank", "loaded version=%lu entries=%lu sizeKB=%lu streaming=%d",
+        (unsigned long)SBK_VERSION, (unsigned long)entryCount, (unsigned long)(bankSize / 1024u),
+        audio->streamSoundBank ? 1 : 0);
 
 cleanup:
     if (file != NULL) fclose(file);
@@ -698,6 +934,9 @@ static void n3ds_audioCleanupStream(
         fclose(inst->streamFile);
     }
     inst->streamFile = NULL;
+    n3ds_audioReleaseMusic(inst->musicCacheEntry);
+    inst->musicCacheEntry = NULL;
+    memset(&inst->memoryFile, 0, sizeof(inst->memoryFile));
     repeat(N3DS_STREAM_BUFFER_COUNT, i) {
         if (inst->streamPcm[i] != NULL) {
             linearFree(inst->streamPcm[i]);
@@ -1121,7 +1360,19 @@ static bool n3ds_audioStartAdpcmFile(N3DSAudioSystem* audio,
     if (!n3ds_audioCanUseNativeAdpcm(dspAdpcm, inst->loop)) return false;
 
     uint32_t blobSize = 0;
-    uint8_t* blob = n3ds_audioLoadFileLinear(path, &blobSize);
+    uint8_t* blob = NULL;
+    N3DSMusicCacheEntry* cached = n3ds_audioAcquireMusic(audio, path);
+    if (cached != NULL) {
+        blob = n3ds_audioLinearAlloc(cached->size);
+        if (blob != NULL) {
+            memcpy(blob, cached->data, cached->size);
+            DSP_FlushDataCache(blob, cached->size);
+            blobSize = cached->size;
+        }
+        n3ds_audioReleaseMusic(cached);
+    } else {
+        blob = n3ds_audioLoadFileLinear(path, &blobSize);
+    }
     if (blob == NULL) return false;
 
     bool started =
@@ -1169,14 +1420,26 @@ static bool n3ds_audioStartVorbisStream(
     N3DSAudioSystem* audio, N3DSSoundInstance* inst, const char* path) {
     if (audio == NULL || inst == NULL || path == NULL) return false;
 
-    FILE* file = fopen(path, "rb");
-    if (file == NULL) return false;
-    n3ds_audioSetFileBuffer(file);
-
     memset(&inst->vorbisFile, 0, sizeof(inst->vorbisFile));
-    if (ov_open(file, &inst->vorbisFile, NULL, 0) < 0) {
-        fclose(file);
-        return false;
+    N3DSMusicCacheEntry* cached = n3ds_audioAcquireMusic(audio, path);
+    if (cached != NULL) {
+        inst->musicCacheEntry = cached;
+        inst->memoryFile = (N3DSMemoryFile){.data = cached->data, .size = cached->size, .position = 0u};
+        ov_callbacks callbacks = {
+            n3ds_audioMemoryRead, n3ds_audioMemorySeek, NULL, n3ds_audioMemoryTell};
+        if (ov_open_callbacks(&inst->memoryFile, &inst->vorbisFile, NULL, 0, callbacks) < 0) {
+            n3ds_audioReleaseMusic(cached);
+            inst->musicCacheEntry = NULL;
+            return false;
+        }
+    } else {
+        FILE* file = fopen(path, "rb");
+        if (file == NULL) return false;
+        n3ds_audioSetFileBuffer(file);
+        if (ov_open(file, &inst->vorbisFile, NULL, 0) < 0) {
+            fclose(file);
+            return false;
+        }
     }
     inst->vorbisOpen = true;
 
@@ -1315,6 +1578,14 @@ static void n3ds_audioDestroy(AudioSystem* base) {
         free(audio->streams[i].path);
     }
     if (audio->packedSoundBankData != NULL) linearFree(audio->packedSoundBankData);
+    if (audio->soundBankFile != NULL) fclose(audio->soundBankFile);
+    repeat(N3DS_SOUND_CACHE_SLOTS, i) {
+        free(audio->soundCache[i].data);
+    }
+    repeat(N3DS_MUSIC_CACHE_SLOTS, i) {
+        free(audio->musicCache[i].data);
+        free(audio->musicCache[i].path);
+    }
     free(audio->packedSoundBankEntries);
     StreamedBank_free(&audio->streamedBank);
     if (audio->ndspAvailable) ndspExit();
@@ -1589,7 +1860,9 @@ static int32_t n3ds_audioPlaySound(
     N3DSDspAdpcm dspAdpcm;
     memset(&dspAdpcm, 0, sizeof(dspAdpcm));
 
-    packedData = n3ds_audioGetSoundData(audio, soundIndex, &packedDataSize);
+    bool ownsPackedData = audio->packedSoundBankData == NULL;
+    packedData = ownsPackedData ? n3ds_audioReadSoundData(audio, soundIndex, &packedDataSize)
+                                : n3ds_audioGetSoundData(audio, soundIndex, &packedDataSize);
     if (packedData == NULL) {
         logEvent("audio_fail", "bank read failed sound=%ld", (long)soundIndex);
         goto fail;
@@ -1598,15 +1871,16 @@ static int32_t n3ds_audioPlaySound(
     blobSize = packedDataSize;
     bool parsed = n3ds_audioIsPackedDspAdpcm(packedEntry) &&
         n3ds_audioParseDspAdpcmBlob(blob, blobSize, &dspAdpcm);
-    if (!parsed) {
-        logEvent("audio_fail", "bank parse failed sound=%ld", (long)soundIndex);
+    if (!parsed || !n3ds_audioCanUseNativeAdpcm(&dspAdpcm, loop)) {
+        if (ownsPackedData) linearFree((void*)packedData);
+        logEvent("audio_fail", "%s sound=%ld", parsed ? "native start failed" : "bank parse failed",
+            (long)soundIndex);
         goto fail;
     }
     free(path);
     path = NULL;
 
-    if (!n3ds_audioCanUseNativeAdpcm(&dspAdpcm, loop) ||
-        !n3ds_audioStartAdpcm(audio, inst, blob, blobSize, &dspAdpcm, false, false)) {
+    if (!n3ds_audioStartAdpcm(audio, inst, blob, blobSize, &dspAdpcm, false, ownsPackedData)) {
         logEvent("audio_fail", "native start failed sound=%ld", (long)soundIndex);
         goto fail;
     }
@@ -2194,6 +2468,16 @@ N3DSAudioSystem* n3ds_audioCreate(void) {
     audio->nextSoundChannel = N3DS_SOUND_CHANNEL_FIRST;
     audio->lastResolveFailureSound = INT32_MIN;
     return audio;
+}
+
+void n3ds_audioSetSoundBankStreaming(N3DSAudioSystem* audio, bool enabled) {
+    if (audio == NULL || audio->initialized) return;
+    audio->streamSoundBank = enabled;
+}
+
+void n3ds_audioSetMusicCaching(N3DSAudioSystem* audio, bool enabled) {
+    if (audio == NULL || audio->initialized) return;
+    audio->cacheMusic = enabled;
 }
 
 void n3ds_audioSetOutputGain(N3DSAudioSystem* audio, float gain) {

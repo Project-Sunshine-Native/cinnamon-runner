@@ -36,6 +36,17 @@ typedef struct {
     C3D_BufInfo bufInfo;
     int uLocProjection;
     int uLocTexelBias;
+    shaderProgram_s ringProg;
+    C3D_AttrInfo ringAttrInfo;
+    C3D_BufInfo ringBufInfo;
+    float* ringMesh;
+    uint16_t ringVertexCount;
+    bool ringReady;
+    int uLocRingProjection;
+    int uLocRingCenter;
+    int uLocRingAxes;
+    int uLocRingRadii;
+    int uLocRingColor;
     uint16_t texelBiasWidth;
     uint16_t texelBiasHeight;
     bool texelBiasNearest;
@@ -57,6 +68,8 @@ typedef struct {
     C3D_Tex boundTextureState;
     bool blendEnabled;
     bool premultiplyAlpha;
+    bool fogEnabled;
+    uint32_t fogColor;
     GPU_BLENDEQUATION blendColorEq;
     GPU_BLENDEQUATION blendAlphaEq;
     GPU_BLENDFACTOR blendSrcColor;
@@ -96,6 +109,9 @@ void n3ds_c3dSetBlend(N3DSC3DDrawContext* ctx, bool enabled, GPU_BLENDEQUATION c
     GPU_BLENDFACTOR srcAlpha, GPU_BLENDFACTOR dstAlpha);
 void n3ds_c3dSetAlphaTest(N3DSC3DDrawContext* ctx, bool enabled, GPU_TESTFUNC func, int ref);
 void n3ds_c3dSetPremultiplyAlpha(N3DSC3DDrawContext* ctx, bool enabled);
+void n3ds_c3dSetFog(N3DSC3DDrawContext* ctx, bool enabled, uint32_t color);
+bool n3ds_c3dRing(N3DSC3DDrawContext* ctx, float centerX, float centerY, const float axes[4],
+    float inner, float outer, uint32_t color);
 void n3ds_c3dSetTexFilter(N3DSC3DDrawContext* ctx, bool linear);
 void n3ds_c3dSetColorMask(N3DSC3DDrawContext* ctx, bool red, bool green, bool blue, bool alpha);
 void n3ds_c3dFlush(N3DSC3DDrawContext* ctx);

@@ -134,6 +134,22 @@ void NativeChapter3TunnelSlasher_register(VMContext* ctx);
 void NativeChapter3SwordTunnelSword_register(VMContext* ctx);
 void NativeChapter3PointingStar_register(VMContext* ctx);
 void NativeChapter3ViewGet_register(VMContext* ctx);
+void NativeChapter5ToweryParticle_register(VMContext* ctx);
+void NativeChapter5ParallaxCliffs_register(VMContext* ctx);
+void NativeChapter5FloweryToweryPillars_register(VMContext* ctx);
+void NativeChapter5FloweryTowery_register(VMContext* ctx);
+void NativeChapter5WriterDraw_register(VMContext* ctx);
+void NativeChapter5ParallaxCliffsSunlayer_register(VMContext* ctx);
+void NativeChapter5ParallaxCliffsMovingLayers_register(VMContext* ctx);
+void NativeChapter5FloweryTowerDecoration_register(VMContext* ctx);
+void NativeChapter5Lerpvar_register(VMContext* ctx);
+void NativeChapter5Ripples_register(VMContext* ctx);
+void NativeChapter5ShaderHooks_register(VMContext* ctx);
+void NativeChapter5Orangeheart_register(VMContext* ctx);
+void NativeChapter5Time_register(VMContext* ctx);
+void NativeChapter5ParallaxBackground_register(VMContext* ctx);
+void NativeChapter5Tensionbar_register(VMContext* ctx);
+void NativeChapter5Battleblcon_register(VMContext* ctx);
 
 static void registerUndertale(VMContext* ctx) {
     GeneratedNativeScripts_registerAll(ctx);
@@ -286,5 +302,27 @@ void NativeScripts_registerAll(VMContext* ctx) {
         NativeChapter3SwordTunnelSword_register(ctx);
         NativeChapter3PointingStar_register(ctx);
         NativeChapter3ViewGet_register(ctx);
+    } else if (strcmp(title, "DELTARUNE Chapter 5") == 0) {
+        NativeChapter5ToweryParticle_register(ctx);
+        NativeChapter5ParallaxCliffs_register(ctx);
+        NativeChapter5FloweryToweryPillars_register(ctx);
+        NativeChapter5FloweryTowery_register(ctx);
+        NativeChapter5WriterDraw_register(ctx);
+        NativeChapter5ParallaxCliffsSunlayer_register(ctx);
+        NativeChapter5ParallaxCliffsMovingLayers_register(ctx);
+        NativeChapter5FloweryTowerDecoration_register(ctx);
+        NativeChapter5Lerpvar_register(ctx);
+        NativeChapter5Ripples_register(ctx);
+        NativeChapter5ShaderHooks_register(ctx);
+        NativeChapter2HeartStep_register(ctx);
+        NativeChapter5Orangeheart_register(ctx);
+        NativeChapter2SelectionMatrix_register(ctx);
+        NativeChapter2Charbox_register(ctx);
+        NativeChapter2BattlecontrollerDraw_register(ctx);
+        NativeChapter2BattlebackDraw_register(ctx);
+        NativeChapter5Time_register(ctx);
+        NativeChapter5ParallaxBackground_register(ctx);
+        NativeChapter5Tensionbar_register(ctx);
+        NativeChapter5Battleblcon_register(ctx);
     }
 }

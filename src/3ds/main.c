@@ -514,6 +514,10 @@ static bool n3ds_sessionLoad(N3DSGameSession* session, const char* dataWinPath, 
 
     n3ds_loadSet(&loadingScreen, "Creating audio...", 1, 1);
     session->audioSystem = (AudioSystem*)n3ds_audioCreate();
+    n3ds_audioSetSoundBankStreaming((N3DSAudioSystem*)session->audioSystem,
+        settings->soundBankStreaming == N3DS_TOGGLE_AUTO ? !n3ds_isNew3DSMode()
+                                                         : settings->soundBankStreaming == N3DS_TOGGLE_ON);
+    n3ds_audioSetMusicCaching((N3DSAudioSystem*)session->audioSystem, settings->cacheMusic != 0);
 
     session->audioSystem->vtable->init(session->audioSystem, session->dataWin, session->fileSystem);
     n3ds_audioSetOutputGain((N3DSAudioSystem*)session->audioSystem,

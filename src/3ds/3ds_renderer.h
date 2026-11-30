@@ -29,6 +29,8 @@ N3DSC3DVertex* C3D_beginVertices(
 void C3D_commitVertices(Renderer* renderer, uint32_t vertexCount);
 void C3D_getViewRect(const Renderer* renderer, int32_t rect[4]);
 bool C3D_getTileCullRect(const Renderer* renderer, float rect[4]);
+bool C3D_drawEllipseRing(Renderer* renderer, float centerX, float centerY, float inner,
+    float outer, float yratio, uint32_t color, float alpha);
 bool C3D_drawSpriteShadowPart(Renderer* renderer, int32_t tpagIndex, float width,
     float height, float x, float y, uint32_t color, float alpha, bool shadowFollows);
 bool C3D_getSpriteOpaqueRows(Renderer* renderer, int32_t tpagIndex, float* top, float* bottom);
@@ -62,6 +64,8 @@ void C3D_freePendingSurfaces(Renderer* renderer);
 bool C3D_bottomScreenUsed(Renderer* renderer);
 uint32_t C3D_getAtlasVramBytes(Renderer* renderer);
 uint32_t C3D_getAtlasPages(Renderer* renderer);
+uint32_t C3D_getAtlasBudgetBytes(Renderer* renderer);
+uint32_t C3D_getAtlasLoadCount(Renderer* renderer);
 uint32_t C3D_getAtlasPageLimit(Renderer* renderer);
 uint32_t C3D_getAtlasSizeBuckets(
     Renderer* renderer, N3DSRendererAtlasSizeBucket* outBuckets, uint32_t maxBuckets);

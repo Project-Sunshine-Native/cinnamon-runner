@@ -79,7 +79,8 @@ static bool selectionMatrix(VMContext* ctx, RValue* outResult) {
 
 void NativeChapter2SelectionMatrix_register(VMContext* ctx) {
     const char* title = ctx->dataWin->gen8.displayName;
-    if (title == nullptr || strcmp(title, "DELTARUNE Chapter 2") != 0 ||
+    if (title == nullptr ||
+        (strcmp(title, "DELTARUNE Chapter 2") != 0 && strcmp(title, "DELTARUNE Chapter 5") != 0) ||
         !DataWin_isVersionAtLeast(ctx->dataWin, 2, 3, 1, 0) ||
         !VM_registerNativeScript(ctx, "gml_Script_scr_selectionmatrix", selectionMatrix)) return;
 

@@ -1,4 +1,5 @@
 #include "3ds_c3d_draw.h"
+#include <math.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -41,7 +42,16 @@ static void n3ds_c3dBindState(N3DSC3DDrawContext* ctx) {
     C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
     env = C3D_GetTexEnv(1);
     C3D_TexEnvInit(env);
-    if (ctx->premultiplyAlpha) {
+    if (ctx->fogEnabled) {
+        C3D_TexEnvSrc(env, C3D_RGB, GPU_CONSTANT, GPU_PREVIOUS, 0);
+        C3D_TexEnvColor(env, ctx->fogColor);
+        if (ctx->premultiplyAlpha) {
+            C3D_TexEnvOpRgb(env, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_ALPHA, 0);
+            C3D_TexEnvFunc(env, C3D_RGB, GPU_MODULATE);
+        } else {
+            C3D_TexEnvFunc(env, C3D_RGB, GPU_REPLACE);
+        }
+    } else if (ctx->premultiplyAlpha) {
         C3D_TexEnvSrc(env, C3D_Both, GPU_PREVIOUS, GPU_PREVIOUS, 0);
         C3D_TexEnvOpRgb(env, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_ALPHA, 0);
         C3D_TexEnvFunc(env, C3D_RGB, GPU_MODULATE);
@@ -128,6 +138,56 @@ static inline void n3ds_c3dWriteVertex(
     out->g = (uint8_t)((color >> 8) & 0xFFu);
     out->b = (uint8_t)((color >> 16) & 0xFFu);
     out->a = (uint8_t)((color >> 24) & 0xFFu);
+}
+
+#define N3DS_RING_SEGMENTS 96u
+
+static void n3ds_c3dInitRing(N3DSC3DDrawContext* ctx) {
+    if (ctx->dvlb->numDVLE < 2) return;
+    if (R_FAILED(shaderProgramInit(&ctx->ringProg))) return;
+    // 3ds_ring needs to come after 3ds_2d given DVLE follows pica order in the cmake lists
+    if (R_FAILED(shaderProgramSetVsh(&ctx->ringProg, &ctx->dvlb->DVLE[1]))) {
+        shaderProgramFree(&ctx->ringProg);
+        return;
+    }
+    uint32_t vertexCount = (N3DS_RING_SEGMENTS + 1u) * 2u;
+    ctx->ringMesh = linearAlloc(sizeof(float) * 3u * vertexCount);
+    if (ctx->ringMesh == NULL) {
+        shaderProgramFree(&ctx->ringProg);
+        return;
+    }
+    for (uint32_t i = 0; i <= N3DS_RING_SEGMENTS; ++i) {
+        float angle = (float)i * (2.0f * (float)M_PI / (float)N3DS_RING_SEGMENTS);
+        float c = i == N3DS_RING_SEGMENTS ? 1.0f : cosf(angle);
+        float s = i == N3DS_RING_SEGMENTS ? 0.0f : sinf(angle);
+        float* pair = &ctx->ringMesh[i * 6u];
+        pair[0] = c;
+        pair[1] = s;
+        pair[2] = 0.0f;
+        pair[3] = c;
+        pair[4] = s;
+        pair[5] = 1.0f;
+    }
+    GSPGPU_FlushDataCache(ctx->ringMesh, (u32)(sizeof(float) * 3u * vertexCount));
+    AttrInfo_Init(&ctx->ringAttrInfo);
+    AttrInfo_AddLoader(&ctx->ringAttrInfo, 0, GPU_FLOAT, 3);
+    BufInfo_Init(&ctx->ringBufInfo);
+    BufInfo_Add(&ctx->ringBufInfo, ctx->ringMesh, sizeof(float) * 3u, 1, 0x0);
+    shaderInstance_s* shader = ctx->ringProg.vertexShader;
+    ctx->uLocRingProjection = shaderInstanceGetUniformLocation(shader, "uProjMtx");
+    ctx->uLocRingCenter = shaderInstanceGetUniformLocation(shader, "uRingCenter");
+    ctx->uLocRingAxes = shaderInstanceGetUniformLocation(shader, "uRingAxes");
+    ctx->uLocRingRadii = shaderInstanceGetUniformLocation(shader, "uRingRadii");
+    ctx->uLocRingColor = shaderInstanceGetUniformLocation(shader, "uRingColor");
+    if (ctx->uLocRingProjection < 0 || ctx->uLocRingCenter < 0 || ctx->uLocRingAxes < 0 ||
+        ctx->uLocRingRadii < 0 || ctx->uLocRingColor < 0) {
+        linearFree(ctx->ringMesh);
+        ctx->ringMesh = NULL;
+        shaderProgramFree(&ctx->ringProg);
+        return;
+    }
+    ctx->ringVertexCount = (uint16_t)vertexCount;
+    ctx->ringReady = true;
 }
 
 bool n3ds_c3dInit(N3DSC3DDrawContext* ctx, uint32_t maxQuads) {
@@ -234,6 +294,7 @@ bool n3ds_c3dInit(N3DSC3DDrawContext* ctx, uint32_t maxQuads) {
     ctx->projectionDirty = true;
     ctx->currentTexture = &ctx->whiteTex;
     n3ds_c3dUpdateProjection(ctx, 400.0f, 240.0f);
+    n3ds_c3dInitRing(ctx);
     return true;
 }
 
@@ -276,6 +337,10 @@ void n3ds_c3dDestroy(N3DSC3DDrawContext* ctx) {
     if (ctx->whiteTexReady) C3D_TexDelete(&ctx->whiteTex);
     if (ctx->quadIndexBuffer != NULL) linearFree(ctx->quadIndexBuffer);
     if (ctx->vertexBuffer != NULL) linearFree(ctx->vertexBuffer);
+    if (ctx->ringReady) {
+        linearFree(ctx->ringMesh);
+        shaderProgramFree(&ctx->ringProg);
+    }
     shaderProgramFree(&ctx->shaderProg);
     if (ctx->dvlb != NULL) DVLB_Free(ctx->dvlb);
     memset(ctx, 0, sizeof(*ctx));
@@ -348,6 +413,14 @@ void n3ds_c3dSetPremultiplyAlpha(N3DSC3DDrawContext* ctx, bool enabled) {
     if (ctx == NULL || ctx->premultiplyAlpha == enabled) return;
     n3ds_c3dFlush(ctx);
     ctx->premultiplyAlpha = enabled;
+    ctx->stateDirty = true;
+}
+
+void n3ds_c3dSetFog(N3DSC3DDrawContext* ctx, bool enabled, uint32_t color) {
+    if (ctx == NULL || (ctx->fogEnabled == enabled && (!enabled || ctx->fogColor == color))) return;
+    n3ds_c3dFlush(ctx);
+    ctx->fogEnabled = enabled;
+    ctx->fogColor = color;
     ctx->stateDirty = true;
 }
 
@@ -431,6 +504,36 @@ void n3ds_c3dFlush(N3DSC3DDrawContext* ctx) {
     }
     ctx->streamVertexOffset += drawVertexCount;
     n3ds_c3dResetBatch(ctx);
+}
+
+bool n3ds_c3dRing(N3DSC3DDrawContext* ctx, float centerX, float centerY, const float axes[4],
+    float inner, float outer, uint32_t color) {
+    if (ctx == NULL || !ctx->ringReady) return false;
+    n3ds_c3dAcquireFrame(ctx);
+    n3ds_c3dFlush(ctx);
+    uint32_t commandSize, commandOffset;
+    GPUCMD_GetBuffer(NULL, &commandSize, &commandOffset);
+    if (ctx->finishDraws != NULL && commandSize - commandOffset < 0x1000u)
+        ctx->finishDraws(ctx->finishDrawsUser);
+    if (ctx->stateDirty) n3ds_c3dBindState(ctx);
+    C3D_BindProgram(&ctx->ringProg);
+    C3D_SetAttrInfo(&ctx->ringAttrInfo);
+    C3D_SetBufInfo(&ctx->ringBufInfo);
+    C3D_TexBind(0, &ctx->whiteTex);
+    ctx->boundTexture = &ctx->whiteTex;
+    ctx->boundTextureState = ctx->whiteTex;
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, ctx->uLocRingProjection, &ctx->projection);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, ctx->uLocRingCenter, centerX, centerY, 0.0f, 0.0f);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, ctx->uLocRingAxes, axes[0], axes[1], axes[2], axes[3]);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, ctx->uLocRingRadii, inner, outer - inner, 0.0f, 0.0f);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, ctx->uLocRingColor, (float)(color & 0xFFu) / 255.0f,
+        (float)((color >> 8) & 0xFFu) / 255.0f, (float)((color >> 16) & 0xFFu) / 255.0f,
+        (float)((color >> 24) & 0xFFu) / 255.0f);
+    C3D_DrawArrays(GPU_TRIANGLE_STRIP, 0, ctx->ringVertexCount);
+    ctx->stateDirty = true;
+    ctx->bufferDirty = true;
+    ctx->projectionDirty = true;
+    return true;
 }
 
 void n3ds_c3dInvalidateTexture(N3DSC3DDrawContext* ctx, C3D_Tex* tex) {

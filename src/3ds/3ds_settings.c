@@ -46,6 +46,7 @@ static const char* const screens[] = {"Top", "Bottom"};
 static const char* const resolution[] = {"Normal", "Half"};
 static const char* const sorting[] = {"Alphabetical", "Recent"};
 static const char* const launcherUIs[] = {"DELTARUNE", "Basic"};
+static const char* const autoOffOn[] = {"Auto", "Off", "On"};
 
 const N3DSSetting N3DS_GAME_SETTINGS[] = {
     {"scaling", "Scaling",
@@ -72,6 +73,12 @@ const N3DSSetting N3DS_GAME_SETTINGS[] = {
         offsetof(N3DSRunnerSettings, cacheAtlas), 0, 1, 1, offOn},
     {"atlasTextureCacheMb", "Texture cache MB",
         offsetof(N3DSRunnerSettings, atlasTextureCacheMb), 0, 60, 4, NULL},
+    {"roomPreload", "Room texture preload",
+        offsetof(N3DSRunnerSettings, roomPreload), N3DS_TOGGLE_AUTO, N3DS_TOGGLE_ON, 1, autoOffOn},
+    {"soundBankStreaming", "Stream sound effects",
+        offsetof(N3DSRunnerSettings, soundBankStreaming), N3DS_TOGGLE_AUTO, N3DS_TOGGLE_ON, 1, autoOffOn},
+    {"cacheMusic", "Cache music",
+        offsetof(N3DSRunnerSettings, cacheMusic), 0, 1, 1, offOn},
     {"osType", "Reported OS",
         offsetof(N3DSRunnerSettings, osType), -1, 20, 1, NULL},
 };

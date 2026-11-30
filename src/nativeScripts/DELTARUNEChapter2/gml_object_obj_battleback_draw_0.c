@@ -214,7 +214,8 @@ void NativeChapter2BattlebackDraw_register(VMContext* ctx) {
     arrfree(cache.pausedObjects);
 #endif
     const char* title = ctx->dataWin->gen8.displayName;
-    if (title == nullptr || strcmp(title, "DELTARUNE Chapter 2") != 0 ||
+    if (title == nullptr ||
+        (strcmp(title, "DELTARUNE Chapter 2") != 0 && strcmp(title, "DELTARUNE Chapter 5") != 0) ||
         !DataWin_isVersionAtLeast(ctx->dataWin, 2, 3, 1, 0)) return;
 
     cache.gridSprite = -1;
