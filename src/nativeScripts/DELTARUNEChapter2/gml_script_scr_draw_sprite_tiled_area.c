@@ -1,12 +1,10 @@
 #include "nativeScripts/native_runtime.h"
+#include "nativeScripts/native_scripts.h"
 
 #include "instance.h"
 #include "renderer.h"
 #include "runner.h"
-
-#ifdef PLATFORM_3DS
-#include "3ds/3ds_renderer.h"
-#endif
+#include "sprite_culling.h"
 
 #include <math.h>
 
@@ -16,24 +14,16 @@
 #pragma GCC optimize ("no-fast-math", "fp-contract=off")
 #endif
 
-static bool tiledArea(VMContext* ctx, RValue* outResult) {
-    if (ctx->currentCallFrame->scriptArgsCount < 10) return false;
-    GMLReal arguments[10];
-    for (int32_t i = 0; i < 10; ++i)
-        arguments[i] = RValue_toReal(NativeScript_getArgument(ctx, i));
-    int32_t index = RValue_toInt32(NativeScript_getArgument(ctx, 0));
+bool NativeChapter2_drawSpriteTiledArea(VMContext* ctx, int32_t index, int32_t frame,
+    GMLReal originX, GMLReal originY, GMLReal x1, GMLReal y1, GMLReal x2, GMLReal y2,
+    GMLReal scaleX, GMLReal scaleY, uint32_t color, float alpha) {
     if ((uint32_t)index >= ctx->dataWin->sprt.count) return false;
     const Sprite* sprite = &ctx->dataWin->sprt.sprites[index];
-    GMLReal originX = arguments[2], originY = arguments[3];
-    GMLReal x1 = arguments[4], y1 = arguments[5];
-    GMLReal x2 = arguments[6], y2 = arguments[7];
-    GMLReal scaleX = arguments[8], scaleY = arguments[9];
     GMLReal sw = sprite->width * scaleX, sh = sprite->height * scaleY;
     if (!sprite->present || sw <= 0 || sh <= 0 || !isfinite(sw) || !isfinite(sh))
         return false;
-    for (int32_t i = 1; i < 10; ++i) {
-        if (!isfinite(arguments[i])) return false;
-    }
+    if (!isfinite(originX) || !isfinite(originY) || !isfinite(x1) || !isfinite(y1) ||
+        !isfinite(x2) || !isfinite(y2) || !isfinite(scaleX) || !isfinite(scaleY)) return false;
     GMLReal epsilon = ctx->runner->mathEpsilon;
     GMLReal xmod = GMLReal_fmod(x1, sw), originXmod = GMLReal_fmod(originX, sw);
     GMLReal ymod = GMLReal_fmod(y1, sh), originYmod = GMLReal_fmod(originY, sh);
@@ -43,19 +33,13 @@ static bool tiledArea(VMContext* ctx, RValue* outResult) {
         sh * (NativeScript_compareReals(ymod, originYmod, epsilon) < 0);
     if (startX + sw == startX || startY + sh == startY) return false;
     Renderer* renderer = ctx->runner->renderer;
-    *outResult = RValue_makeReal(0);
     if (renderer == nullptr) return true;
-    int32_t frame = RValue_toInt32(NativeScript_getArgument(ctx, 1));
     if (frame < 0 && ctx->currentCallFrame->self != nullptr)
         frame = (int32_t)ctx->currentCallFrame->self->imageIndex;
-    uint32_t color = ctx->currentCallFrame->scriptArgsCount > 10 ?
-        RValue_toColour(NativeScript_getArgument(ctx, 10)) : 0xFFFFFF;
-    float alpha = ctx->currentCallFrame->scriptArgsCount > 11 ?
-        RValue_toReal(NativeScript_getArgument(ctx, 11)) : 1;
     GMLReal endX = x2, endY = y2;
 #ifdef PLATFORM_3DS
     float view[4];
-    if (scaleX == 1 && scaleY == 1 && C3D_getTileCullRect(renderer, view)) {
+    if (scaleX == 1 && scaleY == 1 && chapter2GetSpriteCullRect(ctx->runner, renderer, view)) {
         GMLReal skipX = GMLReal_floor(((GMLReal)view[0] - 2 - startX) / sw) - 1;
         GMLReal skipY = GMLReal_floor(((GMLReal)view[1] - 2 - startY) / sh) - 1;
         if (skipX > 0) startX += skipX * sw;
@@ -76,6 +60,25 @@ static bool tiledArea(VMContext* ctx, RValue* outResult) {
                 x + left, y + top, scaleX, scaleY, 0, 0, 0, color, alpha);
         }
     }
+    return true;
+}
+
+static bool tiledArea(VMContext* ctx, RValue* outResult) {
+    if (ctx->currentCallFrame->scriptArgsCount < 10) return false;
+    GMLReal arguments[10];
+    for (int32_t i = 0; i < 10; ++i)
+        arguments[i] = RValue_toReal(NativeScript_getArgument(ctx, i));
+    if (!isfinite(arguments[1])) return false;
+    uint32_t color = ctx->currentCallFrame->scriptArgsCount > 10 ?
+        RValue_toColour(NativeScript_getArgument(ctx, 10)) : 0xFFFFFF;
+    float alpha = ctx->currentCallFrame->scriptArgsCount > 11 ?
+        RValue_toReal(NativeScript_getArgument(ctx, 11)) : 1;
+    if (!NativeChapter2_drawSpriteTiledArea(ctx,
+        RValue_toInt32(NativeScript_getArgument(ctx, 0)),
+        RValue_toInt32(NativeScript_getArgument(ctx, 1)),
+        arguments[2], arguments[3], arguments[4], arguments[5], arguments[6], arguments[7],
+        arguments[8], arguments[9], color, alpha)) return false;
+    *outResult = RValue_makeReal(0);
     return true;
 }
 
