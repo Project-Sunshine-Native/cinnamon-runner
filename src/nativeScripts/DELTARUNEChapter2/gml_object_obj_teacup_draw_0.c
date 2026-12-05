@@ -6,10 +6,7 @@
 #include "runner.h"
 #include "stb_ds.h"
 #include "vm_builtins.h"
-
-#ifdef PLATFORM_3DS
-#include "3ds/3ds_renderer.h"
-#endif
+#include "sprite_culling.h"
 
 #include <math.h>
 #include <string.h>
@@ -67,9 +64,7 @@ static bool teacupDraw(VMContext* ctx, RValue* outResult) {
     const float* view = nullptr;
 #ifdef PLATFORM_3DS
     float visible[4];
-    if (renderer->currentShader == -1 && renderer->d3d == nullptr &&
-        Runner_surfaceGetTarget(runner) == runner->applicationSurfaceId &&
-        C3D_getTileCullRect(renderer, visible))
+    if (chapter2GetSpriteCullRect(runner, renderer, visible))
         view = visible;
 #endif
     GMLReal epsilon = runner->mathEpsilon;
@@ -88,8 +83,25 @@ static bool teacupDraw(VMContext* ctx, RValue* outResult) {
     RValue segments = NativeScript_binary(ctx, NATIVE_OP_INT_DIVIDE,
         RValue_makeReal(bottomY - self->y), CUP_GET(self, screwSegHeight));
     GMLReal total = RValue_toReal(segments) + 1;
-    int32_t i = 0;
-    for (; NativeScript_compareReals(i, total, epsilon) < 0; ++i) {
+    int32_t first = 0;
+    int32_t end = (int32_t)GMLReal_fmax(0, total);
+    if (view != nullptr && end > 0) {
+        float y = (float)(bottomY + 22);
+        if (teacupSpriteVisible(renderer, cache.screwEnd, self->x, y, 2, 2, 0, view)) {
+            CUP_SET(self, i, 0);
+            Renderer_drawSpriteExt(renderer, cache.screwEnd, 0, self->x, y, 2, 2, 0, 0xFFFFFF, 1);
+        }
+        const Sprite* screw = &ctx->dataWin->sprt.sprites[cache.screw];
+        GMLReal left = (GMLReal)self->x - screw->originX * 2;
+        GMLReal top = bottomY + 24 - screw->originY * 2;
+        first = (int32_t)GMLReal_fmax(1, GMLReal_fmin(end,
+            GMLReal_floor((top - view[3] - 2) / 30) - 1));
+        end = (int32_t)GMLReal_fmax(first, GMLReal_fmin(end,
+            GMLReal_ceil((top + screw->height * 2 - view[1] + 2) / 30) + 2));
+        if (left > view[2] + 2 || left + screw->width * 2 < view[0] - 2)
+            first = end;
+    }
+    for (int32_t i = first; i < end; ++i) {
         int32_t sprite = i == 0 ? cache.screwEnd : cache.screw;
         float y = (float)(bottomY + 24 - i * 30 - (i == 0 ? 2 : 0));
         if (!teacupSpriteVisible(renderer, sprite, self->x, y, 2, 2, 0, view))
@@ -97,7 +109,7 @@ static bool teacupDraw(VMContext* ctx, RValue* outResult) {
         CUP_SET(self, i, i);
         Renderer_drawSpriteExt(renderer, sprite, 0, self->x, y, 2, 2, 0, 0xFFFFFF, 1);
     }
-    CUP_SET(self, i, i);
+    CUP_SET(self, i, GMLReal_fmax(0, total));
     teacupDrawSprite(renderer, self, cache.base, 0, bottomY + 20, view);
     teacupDrawSprite(renderer, self, cache.platform, 0, self->y, view);
     RValue centerFrame = NativeScript_binary(ctx, NATIVE_OP_INT_DIVIDE,

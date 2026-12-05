@@ -2,9 +2,12 @@
 
 #include "gml_array.h"
 #include "instance.h"
+#include "renderer.h"
 #include "runner.h"
 #include "vm_builtins.h"
+#include "sprite_culling.h"
 
+#include <math.h>
 #include <string.h>
 
 #if defined(__clang__) || defined(_MSC_VER)
@@ -18,7 +21,8 @@
     X(bouncing) X(bounceCurrent) X(depthSeparation) X(state) X(spinrate) X(hitType) \
     X(sizefactor) X(blendo) X(colClose) X(colFar) X(cutOff) X(bouncesLeft) \
     X(bounceHeight) X(bounceTime) X(bounceProgress) X(bouncenoise) X(bulletHitHeight) \
-    X(groundForgiveness) X(cup_char) X(partySize) X(bulletsApplyToAll) X(bulletCollisionAngle)
+    X(groundForgiveness) X(cup_char) X(partySize) X(bulletsApplyToAll) X(bulletCollisionAngle) \
+    X(spriteWidthRoot) X(spriteHeightRoot) X(lineToCenter)
 
 static struct {
 #define DECLARE_ID(name) int32_t name;
@@ -152,6 +156,68 @@ static bool teacupBulletStep(VMContext* ctx, RValue* outResult) {
     return true;
 }
 
+static bool teacupBulletVisible(const float* view, float x1, float y1, float x2, float y2) {
+    return view == nullptr ||
+        (fmaxf(x1, x2) >= view[0] - 4 && fminf(x1, x2) <= view[2] + 4 &&
+         fmaxf(y1, y2) >= view[1] - 4 && fminf(y1, y2) <= view[3] + 4);
+}
+
+static bool drawTeacupBullet(VMContext* ctx, RValue* outResult, bool dead) {
+    Runner* runner = ctx->runner;
+    Renderer* renderer = runner->renderer;
+    if (renderer == nullptr) return false;
+    Instance* self = ctx->currentCallFrame->self;
+    GMLReal epsilon = runner->mathEpsilon;
+    GMLCamera* camera = Runner_getCameraForView(runner, 0);
+    GMLReal cameraY = camera != nullptr ? (GMLReal)camera->viewY : -1;
+    *outResult = RValue_makeUndefined();
+    if (!dead && NativeScript_compareReals(self->y, cameraY - 200, epsilon) <= 0)
+        return true;
+
+    Instance* master = nullptr;
+    if (!dead && RValue_toBool(BULLET_GET(self, lineToCenter))) {
+        master = VM_findInstanceByTarget(ctx, RValue_toInt32(BULLET_GET(self, master)));
+        if (master == nullptr) return false;
+    }
+    const float* view = nullptr;
+#ifdef PLATFORM_3DS
+    float visible[4];
+    if (chapter2GetSpriteCullRect(runner, renderer, visible))
+        view = visible;
+#endif
+    if (master != nullptr && NativeScript_compareReals(self->ystart, master->y, epsilon) < 0) {
+        renderer->drawColor = 0xFFFFFF;
+        if (teacupBulletVisible(view, self->x, self->y, self->xstart, self->ystart))
+            renderer->vtable->drawLine(renderer, self->x, self->y, self->xstart, self->ystart,
+                4, 0xFFFFFF, renderer->drawAlpha);
+    }
+
+    GMLReal width = BULLET_REAL(self, spriteWidthRoot);
+    GMLReal height = BULLET_REAL(self, spriteHeightRoot);
+    if (!dead) height -= BULLET_REAL(self, cutOff) / (GMLReal)self->imageYscale;
+    RValue originX = VMBuiltins_getVariable(ctx, self, BUILTIN_VAR_SPRITE_XOFFSET, "sprite_xoffset", -1);
+    RValue originY = VMBuiltins_getVariable(ctx, self, BUILTIN_VAR_SPRITE_YOFFSET, "sprite_yoffset", -1);
+    float x = (float)((GMLReal)self->x - RValue_toReal(originX));
+    float y = (float)((GMLReal)self->y - RValue_toReal(originY));
+    RValue_free(&originX);
+    RValue_free(&originY);
+    if (teacupBulletVisible(view, x, y,
+        (float)(x + width * self->imageXscale), (float)(y + height * self->imageYscale))) {
+        Renderer_drawSpritePartExt(renderer, self->spriteIndex, (int32_t)self->imageIndex,
+            0, 0, (float)width, (float)height, x, y, self->imageXscale, self->imageYscale,
+            0, 0, 0, self->imageBlend, self->imageAlpha);
+    }
+    return true;
+}
+
+static bool teacupBulletDraw(VMContext* ctx, RValue* outResult) {
+    return drawTeacupBullet(ctx, outResult, false);
+}
+
+static bool teacupBulletDeadDraw(VMContext* ctx, RValue* outResult) {
+    return drawTeacupBullet(ctx, outResult, true);
+}
+
 void NativeChapter2TeacupBulletStep_register(VMContext* ctx) {
     cache.teacupObject = -1;
     for (uint32_t i = 0; i < ctx->dataWin->objt.count; ++i) {
@@ -165,4 +231,6 @@ void NativeChapter2TeacupBulletStep_register(VMContext* ctx) {
 #define RESOLVE_SELF(name) cache.name = NativeScript_getSelfVarID(ctx, #name);
     BULLET_VARS(RESOLVE_SELF)
 #undef RESOLVE_SELF
+    VM_registerNativeScript(ctx, "gml_Object_obj_teacup_bullet_Draw_0", teacupBulletDraw);
+    VM_registerNativeScript(ctx, "gml_Object_obj_teacup_bullet_dead_Draw_0", teacupBulletDeadDraw);
 }

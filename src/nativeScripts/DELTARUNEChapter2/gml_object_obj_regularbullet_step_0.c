@@ -1,4 +1,5 @@
 #include "nativeScripts/native_runtime.h"
+#include "nativeScripts/native_scripts.h"
 
 #include "instance.h"
 #include "runner.h"
@@ -16,7 +17,7 @@ static struct {
     int32_t wallDestroy, updateImageAngle, spin, spinSpeed, bottomFade;
 } cache;
 
-static bool regularBulletStep(VMContext* ctx, RValue* outResult) {
+bool NativeChapter2_regularBulletStep(VMContext* ctx, RValue* outResult) {
     Instance* self = ctx->currentCallFrame->self;
     Runner* runner = ctx->runner;
     GMLReal epsilon = runner->mathEpsilon;
@@ -65,7 +66,7 @@ void NativeChapter2RegularBulletStep_register(VMContext* ctx) {
     const char* title = ctx->dataWin->gen8.displayName;
     if (title == nullptr || strcmp(title, "DELTARUNE Chapter 2") != 0 ||
         !DataWin_isVersionAtLeast(ctx->dataWin, 2, 3, 1, 0) ||
-        !VM_registerNativeScript(ctx, "gml_Object_obj_regularbullet_Step_0", regularBulletStep)) return;
+        !VM_registerNativeScript(ctx, "gml_Object_obj_regularbullet_Step_0", NativeChapter2_regularBulletStep)) return;
 
     cache.wallDestroy = NativeScript_getSelfVarID(ctx, "wall_destroy");
     cache.updateImageAngle = NativeScript_getSelfVarID(ctx, "updateimageangle");

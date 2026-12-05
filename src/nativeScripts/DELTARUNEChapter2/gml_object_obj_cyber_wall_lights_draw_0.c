@@ -3,6 +3,9 @@
 #include "instance.h"
 #include "renderer.h"
 #include "runner.h"
+#include "sprite_culling.h"
+
+#include <math.h>
 
 #if defined(__clang__) || defined(_MSC_VER)
 #pragma float_control(precise, on)
@@ -34,6 +37,14 @@ static bool cyberWallLightsDraw(VMContext* ctx, RValue* outResult) {
     GMLReal x = self->x, y = self->y;
     GMLReal right = (x + RValue_toReal(Instance_getSelfVar(self, cache.totalWidth))) - 1;
     GMLReal bottom = y + 39;
+#ifdef PLATFORM_3DS
+    float view[4];
+    if (isfinite(x) && isfinite(y) && isfinite(right) &&
+        chapter2GetSpriteCullRect(ctx->runner, renderer, view) &&
+        (right + 4 < view[0] || x - 4 > view[2] ||
+         bottom + 4 < view[1] || y - 4 > view[3]))
+        return true;
+#endif
     GMLReal tileWidth = sprite->width, tileHeight = sprite->height;
     GMLReal epsilon = ctx->runner->mathEpsilon;
     for (GMLReal xx = x; NativeScript_compareReals(xx, right, epsilon) <= 0; xx += tileWidth) {
@@ -56,4 +67,5 @@ void NativeChapter2CyberWallLightsDraw_register(VMContext* ctx) {
         return;
     cache.animsiner = NativeScript_getSelfVarID(ctx, "animsiner");
     cache.totalWidth = NativeScript_getSelfVarID(ctx, "total_width");
+    VM_registerNativeScript(ctx, "gml_Object_obj_cyber_wall_lights_right_Draw_0", cyberWallLightsDraw);
 }
