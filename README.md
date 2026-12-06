@@ -13,7 +13,7 @@
 
 Cinnamon is developed as part of **Project Sunshine**, a project dedicated to bringing popular GameMaker games to the Nintendo 3DS, Wii, and Wii U with console exclusive features.
 
-Development updates, releases, and beta builds are shared on our [Discord server](https://discord.gg/undertale3ds) as well as the [GitHub Releases](../../releases) tab.
+Development updates, releases, and beta builds are shared on our [Discord server](https://discord.gg/undertale3ds) as well as the [GitHub Releases](../../releases) tab. We also have a website at https://project-sunshine-native.github.io/website/index.html!
 
 ## Game Compatibility
 
