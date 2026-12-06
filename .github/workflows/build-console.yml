@@ -2,6 +2,7 @@ name: Console builds
 
 on:
   workflow_call:
+  workflow_dispatch:
 
 jobs:
   build-ps2:
