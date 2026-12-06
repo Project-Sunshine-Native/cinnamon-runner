@@ -163,6 +163,27 @@ void NativeChapter3TunnelSlasher_register(VMContext* ctx);
 void NativeChapter3SwordTunnelSword_register(VMContext* ctx);
 void NativeChapter3PointingStar_register(VMContext* ctx);
 void NativeChapter3ViewGet_register(VMContext* ctx);
+void NativeChapter3WriterDraw_register(VMContext* ctx);
+void NativeChapter3BattlecontrollerDraw_register(VMContext* ctx);
+void NativeChapter3TiledArea_register(VMContext* ctx);
+void NativeChapter3TimeBeginStep_register(VMContext* ctx);
+void NativeChapter3DarkcontrollerDraw_register(VMContext* ctx);
+void NativeChapter3Charbox_register(VMContext* ctx);
+void NativeChapter3BattlebackDraw_register(VMContext* ctx);
+void NativeChapter3MaincharaEndStep_register(VMContext* ctx);
+void NativeChapter3CaterpillarEndStep_register(VMContext* ctx);
+void NativeChapter3HeartStep_register(VMContext* ctx);
+void NativeChapter3ChaseenemyDraw_register(VMContext* ctx);
+void NativeChapter3ChaseenemyStep_register(VMContext* ctx);
+void NativeChapter3AfterimageCreate_register(VMContext* ctx);
+void NativeChapter3DwTransitionLineStep_register(VMContext* ctx);
+void NativeChapter3DwTransitionLineDraw_register(VMContext* ctx);
+void NativeChapter3DwTransitionParticleStep_register(VMContext* ctx);
+void NativeChapter3ConveyorBeltDraw_register(VMContext* ctx);
+void NativeChapter3LoopingTiledAreaDraw_register(VMContext* ctx);
+void NativeChapter3RegularBulletStep_register(VMContext* ctx);
+void NativeChapter3BulletInit_register(VMContext* ctx);
+void NativeChapter3SelectionMatrix_register(VMContext* ctx);
 void NativeChapter5ToweryParticle_register(VMContext* ctx);
 void NativeChapter5ParallaxCliffs_register(VMContext* ctx);
 void NativeChapter5FloweryToweryPillars_register(VMContext* ctx);
@@ -332,6 +353,18 @@ static void registerDeltaruneChapter2(VMContext* ctx) {
 }
 
 static void registerDeltaruneChapter3(VMContext* ctx) {
+    NativeChapter3WriterDraw_register(ctx);
+    NativeChapter3BattlecontrollerDraw_register(ctx);
+    NativeChapter3TiledArea_register(ctx);
+    NativeChapter3TimeBeginStep_register(ctx);
+    NativeChapter3DarkcontrollerDraw_register(ctx);
+    NativeChapter3Charbox_register(ctx);
+    NativeChapter3BattlebackDraw_register(ctx);
+    NativeChapter3MaincharaEndStep_register(ctx);
+    NativeChapter3CaterpillarEndStep_register(ctx);
+    NativeChapter3HeartStep_register(ctx);
+    NativeChapter3ChaseenemyDraw_register(ctx);
+    NativeChapter3ChaseenemyStep_register(ctx);
     NativeChapter3Lerpvar_register(ctx);
     NativeChapter3Afterimage_register(ctx);
     NativeChapter3AfterimageScreen_register(ctx);
@@ -343,6 +376,15 @@ static void registerDeltaruneChapter3(VMContext* ctx) {
     NativeChapter3SwordTunnelSword_register(ctx);
     NativeChapter3PointingStar_register(ctx);
     NativeChapter3ViewGet_register(ctx);
+    NativeChapter3AfterimageCreate_register(ctx);
+    NativeChapter3DwTransitionLineStep_register(ctx);
+    NativeChapter3DwTransitionLineDraw_register(ctx);
+    NativeChapter3DwTransitionParticleStep_register(ctx);
+    NativeChapter3ConveyorBeltDraw_register(ctx);
+    NativeChapter3LoopingTiledAreaDraw_register(ctx);
+    NativeChapter3RegularBulletStep_register(ctx);
+    NativeChapter3BulletInit_register(ctx);
+    NativeChapter3SelectionMatrix_register(ctx);
 }
 
 // We dont want the scripts running on a different completely unrelated game, so we'll check to see if the name here matches the running games name in the GEN8 chunk. If not, dont run the scripts
