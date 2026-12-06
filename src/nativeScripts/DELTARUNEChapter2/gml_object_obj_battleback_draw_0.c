@@ -17,7 +17,8 @@ static struct {
     int32_t gridSprite, dojoSprite, dojoRoom;
 #ifdef PLATFORM_3DS
     const VMContext* owner;
-    int32_t objectIndex, fighting, wallLightsObject;
+    int32_t objectIndex, fighting, wallLightsObject, balloonObject, forcefieldObject;
+    int32_t berdlyCoasterObject, boxingQueenObject;
     bool* pausedObjects;
 #endif
 } cache;
@@ -93,6 +94,20 @@ bool NativeChapter2Battleback_isPausedObject(VMContext* ctx, int32_t objectIndex
 
 bool NativeChapter2Battleback_shouldSkipEvent(Runner* runner, Instance* instance,
     int32_t eventType, int32_t eventSubtype) {
+    if (cache.owner == runner->vmContext && eventType == EVENT_DRAW &&
+        eventSubtype == DRAW_NORMAL && instance->objectIndex == cache.berdlyCoasterObject &&
+        cache.boxingQueenObject >= 0 &&
+        VM_findInstanceByTarget(runner->vmContext, cache.boxingQueenObject) != nullptr)
+        return true;
+    if (cache.owner == runner->vmContext &&
+        ((eventType == EVENT_STEP && eventSubtype == STEP_NORMAL &&
+          instance->objectIndex == cache.balloonObject) ||
+         (eventType == EVENT_DRAW && eventSubtype == DRAW_NORMAL &&
+          instance->objectIndex == cache.forcefieldObject))) {
+        GMLReal fighting = RValue_toReal(Instance_getSelfVar(runner->vmContext->globalScopeInstance, cache.fighting));
+        if (NativeScript_compareReals(fighting, 1, runner->mathEpsilon) == 0)
+            return true;
+    }
     if (eventType != EVENT_STEP && eventType != EVENT_DRAW) return false;
     if (eventType == EVENT_DRAW && eventSubtype != DRAW_NORMAL &&
         eventSubtype != DRAW_BEGIN && eventSubtype != DRAW_END) return false;
@@ -250,6 +265,10 @@ void NativeChapter2BattlebackDraw_register(VMContext* ctx) {
     cache.fighting = VM_getOrAllocateVarID(ctx, "fighting");
     cache.objectIndex = -1;
     cache.wallLightsObject = -1;
+    cache.balloonObject = -1;
+    cache.forcefieldObject = -1;
+    cache.berdlyCoasterObject = -1;
+    cache.boxingQueenObject = -1;
     const Objt* objt = &ctx->dataWin->objt;
     arrsetlen(cache.pausedObjects, objt->count);
     for (uint32_t i = 0; i < objt->count; ++i) {
@@ -257,6 +276,14 @@ void NativeChapter2BattlebackDraw_register(VMContext* ctx) {
         const GameObject* concreteObject = &objt->objects[i];
         if (concreteObject->present && strcmp(concreteObject->name, "obj_cyber_wall_lights") == 0)
             cache.wallLightsObject = (int32_t)i;
+        if (concreteObject->present && strcmp(concreteObject->name, "obj_cybercity_balloon") == 0)
+            cache.balloonObject = (int32_t)i;
+        if (concreteObject->present && strcmp(concreteObject->name, "obj_forcefield") == 0)
+            cache.forcefieldObject = (int32_t)i;
+        if (concreteObject->present && strcmp(concreteObject->name, "obj_berdlycoaster_event") == 0)
+            cache.berdlyCoasterObject = (int32_t)i;
+        if (concreteObject->present && strcmp(concreteObject->name, "o_boxingqueen") == 0)
+            cache.boxingQueenObject = (int32_t)i;
         int32_t parent = (int32_t)i;
         for (uint32_t remaining = objt->count;
             remaining > 0 && parent >= 0 && (uint32_t)parent < objt->count; --remaining) {
