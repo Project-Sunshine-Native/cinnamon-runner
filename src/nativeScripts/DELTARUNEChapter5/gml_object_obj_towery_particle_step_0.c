@@ -124,7 +124,7 @@ void NativeChapter5ToweryParticle_register(VMContext* ctx) {
     cache.simple = NativeScript_getSelfVarID(ctx, "simple");
     cache.height = NativeScript_getSelfVarID(ctx, "height");
     cache.riser = NativeScript_getSelfVarID(ctx, "riser");
-    cache.secondarySor = NativeScript_getSelfVarID(ctx, "secondary_color");
+    cache.secondaryColor = NativeScript_getSelfVarID(ctx, "secondary_color");
     cache.baseColor = NativeScript_getSelfVarID(ctx, "base_color");
     cache.init = NativeScript_getSelfVarID(ctx, "init");
     cache.spin = NativeScript_getSelfVarID(ctx, "spin");
