@@ -27,7 +27,7 @@
 #define N3DS_RESERVED_STREAM_INSTANCES 4
 #define N3DS_SOUND_INSTANCE_ID_BASE AUDIO_SOUND_INSTANCE_ID_BASE
 #define N3DS_AUDIO_STREAM_INDEX_BASE AUDIO_STREAM_INDEX_BASE
-#define N3DS_MAX_STREAMS 4
+#define N3DS_MAX_STREAMS 16
 #define N3DS_STREAM_BUFFER_COUNT 4
 #define N3DS_STREAM_BASE_CHUNK_SAMPLES (14u * 512u)
 #define N3DS_STREAM_MAX_CHUNK_SAMPLES (N3DS_STREAM_BASE_CHUNK_SAMPLES * 4u)
@@ -1924,20 +1924,26 @@ static void n3ds_audioStopAll(AudioSystem* base) {
     LightLock_Unlock(&audio->lock);
 }
 
+static bool n3ds_audioInstanceIsPlaying(const N3DSSoundInstance* inst) {
+    if (inst->paused) return false;
+    if (inst->pendingStart) return true;
+    if (inst->isStream && !inst->useNativeAdpcm) return !inst->streamFinished;
+    return ndspChnIsPlaying(inst->channelId);
+}
+
 static bool n3ds_audioIsPlaying(AudioSystem* base, int32_t soundOrInstance) {
     N3DSAudioSystem* audio = (N3DSAudioSystem*)base;
     if (!audio->ndspAvailable) return false;
     LightLock_Lock(&audio->lock);
     if (Audio_isInstanceId(soundOrInstance)) {
         N3DSSoundInstance* inst = n3ds_audioFindInstanceById(audio, soundOrInstance);
-        bool isPlaying = inst != NULL && ndspChnIsPlaying(inst->channelId) && !inst->paused;
+        bool isPlaying = inst != NULL && n3ds_audioInstanceIsPlaying(inst);
         LightLock_Unlock(&audio->lock);
         return isPlaying;
     }
     repeat(N3DS_MAX_SOUND_INSTANCES, i) {
         if (audio->instances[i].active && audio->instances[i].soundIndex == soundOrInstance) {
-            bool isPlaying =
-                ndspChnIsPlaying(audio->instances[i].channelId) && !audio->instances[i].paused;
+            bool isPlaying = n3ds_audioInstanceIsPlaying(&audio->instances[i]);
             LightLock_Unlock(&audio->lock);
             return isPlaying;
         }
@@ -2334,16 +2340,6 @@ static int32_t n3ds_audioCreateStream(AudioSystem* base, const char* filename) {
         logEvent("audio_fail", "createStream failed to resolve %s", filename);
         LightLock_Unlock(&audio->lock);
         return -1;
-    }
-
-    repeat(N3DS_MAX_STREAMS, i) {
-        if (audio->streams[i].active && audio->streams[i].path != NULL &&
-            strcmp(audio->streams[i].path, path) == 0) {
-            audio->streams[i].refCount += 1u;
-            free(path);
-            LightLock_Unlock(&audio->lock);
-            return N3DS_AUDIO_STREAM_INDEX_BASE + (int32_t)i;
-        }
     }
 
     repeat(N3DS_MAX_STREAMS, i) {

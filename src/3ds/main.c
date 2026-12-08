@@ -77,6 +77,8 @@ extern u32 __ctru_linear_heap;
 extern u32 __ctru_linear_heap_size;
 
 // this is just a little test to see if the 3ds shits itself if you steal 20mb from the main heap and give it to linear
+// IT DOESNT SHIT ITSELF 
+// this used to be a stupidly unnecessary method but its good now i swear
 void __system_allocateHeaps(void) {
     Handle reslimit = 0;
     if (R_FAILED(svcGetResourceLimit(&reslimit, CUR_PROCESS_HANDLE))) svcBreak(USERBREAK_PANIC);
@@ -88,24 +90,15 @@ void __system_allocateHeaps(void) {
     svcCloseHandle(reslimit);
 
     u32 remaining = (u32) (maxCommit - currentCommit) & ~0xFFFu;
-    u32 linearSize = (remaining / 2u) & ~0xFFFu;
+    u32 linearSize = remaining > N3DS_OLD3DS_APP_MEMORY_CAP_BYTES
+        ? N3DS_NEW3DS_LINEAR_HEAP_BYTES
+        : N3DS_OLD3DS_LINEAR_HEAP_BYTES;
+    u32 maxLinearSize = remaining > 2u * N3DS_MIN_MAIN_HEAP_BYTES
+        ? remaining - N3DS_MIN_MAIN_HEAP_BYTES
+        : remaining / 2u;
+    if (linearSize > maxLinearSize) linearSize = maxLinearSize;
+    linearSize &= ~0xFFFu;
     u32 heapSize = remaining - linearSize;
-    if (heapSize > 24u * MB) {
-        heapSize = 24u * MB;
-        linearSize = remaining - heapSize;
-        if (linearSize > 32u * MB) {
-            linearSize = 32u * MB;
-            heapSize = remaining - linearSize;
-        }
-    }
-    if (heapSize > 96u * MB) {
-        heapSize = 96u * MB;
-        linearSize = remaining - heapSize;
-    }
-    if (remaining > N3DS_OLD3DS_APP_MEMORY_CAP_BYTES) {
-        linearSize += N3DS_NEW3DS_EXTRA_LINEAR_HEAP_BYTES;
-        heapSize -= N3DS_NEW3DS_EXTRA_LINEAR_HEAP_BYTES;
-    }
 
     __ctru_heap_size = heapSize;
     __ctru_linear_heap_size = linearSize;

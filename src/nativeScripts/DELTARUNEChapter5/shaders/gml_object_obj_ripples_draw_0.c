@@ -63,7 +63,7 @@ static void ripplesBand(Renderer* renderer, GMLReal cx, GMLReal cy, GMLReal inne
         previousOuterY = outerY;
     }
 }
-
+// clean up
 static void ripplesDrawRing(VMContext* ctx, GMLReal cx, GMLReal cy, GMLReal rad, GMLReal radmax,
     GMLReal thickness, GMLReal yratio, int32_t banding, bool fading, uint32_t color) {
     Renderer* renderer = ctx->runner->renderer;

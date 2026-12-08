@@ -1,5 +1,8 @@
 .fvec uProjMtx[4]
 .fvec uTexelBias
+.fvec uTexOff0
+.fvec uTexOff1
+.fvec uTexOff2
 
 .constf c0(0.0, 1.0, 0.5, 0.003921568627)
 .alias zero c0.x
@@ -29,11 +32,11 @@
     dp4 outpos.w, uProjMtx[3], r0
 
     add r2.xy, uTexelBias.xy, intex.xy
-    mov outtc0.xy, r2.xy
+    add outtc0.xy, uTexOff0.xy, r2.xy
     mov outtc0.zw, zero
-    mov outtc1.xy, r2.xy
+    add outtc1.xy, uTexOff1.xy, r2.xy
     mov outtc1.zw, zero
-    mov outtc2.xy, r2.xy
+    add outtc2.xy, uTexOff2.xy, r2.xy
     mov outtc2.zw, zero
     mov r1, inv255
     mul outclr, r1, inclr

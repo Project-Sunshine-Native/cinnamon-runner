@@ -72,7 +72,7 @@ const N3DSSetting N3DS_GAME_SETTINGS[] = {
     {"cacheAtlas", "Texture caching",
         offsetof(N3DSRunnerSettings, cacheAtlas), 0, 1, 1, offOn},
     {"atlasTextureCacheMb", "Texture cache MB",
-        offsetof(N3DSRunnerSettings, atlasTextureCacheMb), 0, 60, 4, NULL},
+        offsetof(N3DSRunnerSettings, atlasTextureCacheMb), 0, 64, 4, NULL},
     {"roomPreload", "Room texture preload",
         offsetof(N3DSRunnerSettings, roomPreload), N3DS_TOGGLE_AUTO, N3DS_TOGGLE_ON, 1, autoOffOn},
     {"soundBankStreaming", "Stream sound effects",

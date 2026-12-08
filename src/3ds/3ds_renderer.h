@@ -70,3 +70,7 @@ uint32_t C3D_getAtlasPageLimit(Renderer* renderer);
 uint32_t C3D_getAtlasSizeBuckets(
     Renderer* renderer, N3DSRendererAtlasSizeBucket* outBuckets, uint32_t maxBuckets);
 void C3D_syncRoom(Renderer* renderer, int32_t roomIndex);
+void C3D_clearColorGrades(void);
+void C3D_clearSurfacePixelSnapshotRooms(void);
+void C3D_addSurfacePixelSnapshotRoom(int32_t roomIndex);
+void C3D_setColorGrade(int32_t tpagIndex, const float matrix[12]);

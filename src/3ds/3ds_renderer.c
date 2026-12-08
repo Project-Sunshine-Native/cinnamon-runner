@@ -351,6 +351,7 @@ typedef struct {
     bool colorWriteA;
     bool fogEnabled;
     uint32_t fogColor;
+    bool fxSuppressed;
 } N3DSRenderState;
 
 typedef struct N3DSRenderStateSnapshot N3DSRenderStateSnapshot;
@@ -373,6 +374,9 @@ typedef struct {
     Renderer base;
     N3DSC3DDrawContext drawContext;
     bool* premultiplyAlphaShaders;
+    uint8_t* shaderFxKinds;
+    float fxUniforms[N3DS_FX_KIND_COUNT][4][4];
+    int32_t fxSamplerTpag;
     N3DSViewportCache viewportCache;
     bool drawContextReady;
     bool ready;
@@ -477,6 +481,7 @@ static void C3D_getHostViewport(const N3DSRenderer* renderer, int32_t portX,
     int32_t portY, int32_t portW, int32_t portH, int32_t* outX, int32_t* outY, int32_t* outW,
     int32_t* outH);
 static void C3D_applyBlendState(N3DSRenderer* renderer);
+static void C3D_pushFx(N3DSRenderer* renderer);
 static void C3D_bindTarget(N3DSRenderer* renderer, int32_t surfaceId, bool bottomScreen);
 static void C3D_bindTopScreenTarget(N3DSRenderer* renderer);
 static void C3D_updateHostProjection(N3DSRenderer* renderer);
@@ -653,6 +658,7 @@ static void C3D_beginSurfaceCopyState(N3DSRenderer* renderer) {
     renderer->renderState.colorWriteG = true;
     renderer->renderState.colorWriteB = true;
     renderer->renderState.colorWriteA = true;
+    renderer->renderState.fxSuppressed = true;
     C3D_applyBlendState(renderer);
 }
 
@@ -2471,6 +2477,7 @@ static void C3D_applyBlendState(N3DSRenderer* renderer) {
     }
     n3ds_c3dSetColorMask(&renderer->drawContext, state->colorWriteR, state->colorWriteG,
         state->colorWriteB, state->colorWriteA);
+    C3D_pushFx(renderer);
 }
 
 static bool C3D_atlasItemIsDrawable(const N3DSRenderer* renderer, uint32_t itemIndex) {
@@ -6193,6 +6200,30 @@ static void C3D_drawTiled(Renderer* base, int32_t tpagIndex, float originX, floa
     }
 }
 
+#define N3DS_MAX_SURFACE_PIXEL_SNAPSHOT_ROOMS 8u
+
+static int32_t gSurfacePixelSnapshotRooms[N3DS_MAX_SURFACE_PIXEL_SNAPSHOT_ROOMS];
+static uint32_t gSurfacePixelSnapshotRoomCount;
+
+void C3D_clearSurfacePixelSnapshotRooms(void) {
+    gSurfacePixelSnapshotRoomCount = 0;
+}
+
+void C3D_addSurfacePixelSnapshotRoom(int32_t roomIndex) {
+    if (roomIndex < 0 || gSurfacePixelSnapshotRoomCount >= N3DS_MAX_SURFACE_PIXEL_SNAPSHOT_ROOMS)
+        return;
+    gSurfacePixelSnapshotRooms[gSurfacePixelSnapshotRoomCount++] = roomIndex;
+}
+
+static bool C3D_isSurfacePixelSnapshotRoom(const N3DSRenderer* renderer) {
+    if (renderer->base.runner == NULL) return false;
+    int32_t room = renderer->base.runner->currentRoomIndex;
+    for (uint32_t i = 0; i < gSurfacePixelSnapshotRoomCount; ++i) {
+        if (gSurfacePixelSnapshotRooms[i] == room) return true;
+    }
+    return false;
+}
+
 static int32_t C3D_createSpriteFromSurface(Renderer* base, int32_t surfaceID, int32_t x,
     int32_t y, int32_t w, int32_t h, MAYBE_UNUSED bool removeback, bool smooth, int32_t xorig,
     int32_t yorig) {
@@ -6222,7 +6253,8 @@ static int32_t C3D_createSpriteFromSurface(Renderer* base, int32_t surfaceID, in
 
     N3DSSurface* source = &renderer->surfaces[surfaceID];
     N3DSSurfaceSnapshotRect snapshot;
-    bool useActiveProjection = appSurfaceSource && renderer->currentTargetSurfaceId == surfaceID;
+    bool useActiveProjection = appSurfaceSource &&
+        renderer->currentTargetSurfaceId == surfaceID && !C3D_isSurfacePixelSnapshotRoom(renderer);
     if (!C3D_getSnapshotRect(
             renderer, source, useActiveProjection, x, y, requestedW, requestedH, &snapshot)) {
         // logEvent("sfs", "snapshot rect failed src=%ld req %ldx%ld", (long)surfaceID,
@@ -6531,6 +6563,120 @@ static void C3D_gpuSetFog(
     C3D_applyBlendState(renderer);
 }
 
+#define N3DS_FX_UNIFORM_BASE 0x4000
+#define N3DS_FX_TEXTURE_BASE 0x10000000u
+#define N3DS_FX_MAX_COLOR_GRADES 32u
+
+typedef struct {
+    const char* name;
+    const char* signature;
+    uint8_t kind;
+    const char* uniforms[4];
+} N3DSFxShaderInfo;
+
+static const N3DSFxShaderInfo kFxShaders[] = {
+    {"shd_forcecolour", "uniform vec3 forceColour", N3DS_FX_FORCE_COLOUR, {"forceColour"}},
+    {"shd_shadowblend", "uniform vec4 shadowCol", N3DS_FX_SHADOW_BLEND, {"shadowCol"}},
+    {"shd_forcefullalpha", "gl_FragColor.a = 1.0", N3DS_FX_FORCE_FULL_ALPHA, {NULL}},
+    {"shd_lut", "CELL_SIZE_FIXED", N3DS_FX_COLOR_GRADE, {"strength"}},
+    {"shd_crt2", "grille_amount", N3DS_FX_CRT, {"TIME", "aberation_amount"}},
+    {"shd_underwater", "WaveWidth", N3DS_FX_UNDERWATER, {"baseAngle", "Radius", "Time"}},
+    {"shd_pinwheel", "uniform float Wavyness", N3DS_FX_PINWHEEL,
+        {"BaseAngle", "Time", "Wavyness"}},
+    {"shd_motionblur", "uniform vec2 u_blur_vector", N3DS_FX_MOTION_BLUR,
+        {"u_blur_vector", "u_samples"}},
+    {"shd_blur_radial", "uniform float sample_count", N3DS_FX_RADIAL_BLUR,
+        {"texture_size", "blur_radius", "sample_count"}},
+};
+
+typedef struct {
+    int32_t tpagIndex;
+    float matrix[12];
+} N3DSColorGrade;
+
+static N3DSColorGrade gColorGrades[N3DS_FX_MAX_COLOR_GRADES];
+static uint32_t gColorGradeCount;
+
+void C3D_clearColorGrades(void) {
+    gColorGradeCount = 0;
+}
+
+void C3D_setColorGrade(int32_t tpagIndex, const float matrix[12]) {
+    if (tpagIndex < 0 || matrix == NULL) return;
+    uint32_t slot = 0;
+    while (slot < gColorGradeCount && gColorGrades[slot].tpagIndex != tpagIndex)
+        slot++;
+    if (slot == gColorGradeCount) {
+        if (gColorGradeCount >= N3DS_FX_MAX_COLOR_GRADES) return;
+        gColorGradeCount++;
+    }
+    gColorGrades[slot].tpagIndex = tpagIndex;
+    memcpy(gColorGrades[slot].matrix, matrix, sizeof(gColorGrades[slot].matrix));
+}
+
+static bool C3D_findColorGrade(int32_t tpagIndex, float out[12]) {
+    for (uint32_t i = 0; i < gColorGradeCount; ++i) {
+        if (gColorGrades[i].tpagIndex != tpagIndex) continue;
+        memcpy(out, gColorGrades[i].matrix, sizeof(gColorGrades[i].matrix));
+        return true;
+    }
+    return false;
+}
+
+static const N3DSFxShaderInfo* C3D_fxShaderInfo(uint8_t kind) {
+    for (size_t i = 0; i < sizeof(kFxShaders) / sizeof(kFxShaders[0]); ++i) {
+        if (kFxShaders[i].kind == kind) return &kFxShaders[i];
+    }
+    return NULL;
+}
+
+static uint8_t C3D_classifyFxShader(const Shader* shader) {
+    const char* source = shader->glslES_Fragment != NULL
+        ? shader->glslES_Fragment : shader->glsl_Fragment;
+    if (!shader->present || shader->name == NULL || source == NULL) return N3DS_FX_NONE;
+    for (size_t i = 0; i < sizeof(kFxShaders) / sizeof(kFxShaders[0]); ++i) {
+        if (strcmp(shader->name, kFxShaders[i].name) == 0 &&
+            strstr(source, kFxShaders[i].signature) != NULL)
+            return kFxShaders[i].kind;
+    }
+    return N3DS_FX_NONE;
+}
+
+static uint8_t C3D_shaderFxKind(const N3DSRenderer* renderer, int32_t shaderIndex) {
+    if (renderer->shaderFxKinds == NULL || renderer->base.dataWin == NULL || shaderIndex < 0 ||
+        (uint32_t)shaderIndex >= renderer->base.dataWin->shdr.count)
+        return N3DS_FX_NONE;
+    return renderer->shaderFxKinds[shaderIndex];
+}
+
+static void C3D_pushFx(N3DSRenderer* renderer) {
+    N3DSC3DFx fx;
+    memset(&fx, 0, sizeof(fx));
+    uint8_t kind = renderer->renderState.fxSuppressed
+        ? N3DS_FX_NONE : C3D_shaderFxKind(renderer, renderer->base.currentShader);
+    if (kind == N3DS_FX_COLOR_GRADE && !C3D_findColorGrade(renderer->fxSamplerTpag, fx.grade))
+        kind = N3DS_FX_NONE;
+    if (kind != N3DS_FX_NONE) {
+        fx.kind = kind;
+        memcpy(fx.params, renderer->fxUniforms[kind], sizeof(fx.params));
+    }
+    n3ds_c3dSetFx(&renderer->drawContext, &fx);
+}
+
+static bool C3D_fxTargetSize(void* user, float* width, float* height) {
+    N3DSRenderer* renderer = (N3DSRenderer*)user;
+    int32_t target = renderer->currentTargetSurfaceId;
+    if (C3D_surfaceIdIsLive(renderer, target)) {
+        *width = (float)C3D_surfaceLogicalWidth(&renderer->surfaces[target]);
+        *height = (float)C3D_surfaceLogicalHeight(&renderer->surfaces[target]);
+        return *width > 0.0f && *height > 0.0f;
+    }
+    if (renderer->currentLogicalPortW <= 0 || renderer->currentLogicalPortH <= 0) return false;
+    *width = (float)renderer->currentLogicalPortW;
+    *height = (float)renderer->currentLogicalPortH;
+    return true;
+}
+
 static void C3D_gpuSetShader(Renderer* base, int32_t shaderIndex) {
     assert(base != NULL);
     N3DSRenderer* renderer = (N3DSRenderer*)base;
@@ -6544,39 +6690,66 @@ static void C3D_gpuResetShader(Renderer* base) {
     C3D_gpuSetShader(base, -1);
 }
 
-static int32_t C3D_shaderGetUniform(
-    MAYBE_UNUSED Renderer* base, MAYBE_UNUSED int32_t shaderIndex, MAYBE_UNUSED char* uniform) {
+static int32_t C3D_shaderGetUniform(Renderer* base, int32_t shaderIndex, char* uniform) {
     assert(base != NULL);
+    N3DSRenderer* renderer = (N3DSRenderer*)base;
+    uint8_t kind = C3D_shaderFxKind(renderer, shaderIndex);
+    const N3DSFxShaderInfo* info = C3D_fxShaderInfo(kind);
+    if (info == NULL || uniform == NULL) return -1;
+    for (int32_t slot = 0; slot < 4; ++slot) {
+        if (info->uniforms[slot] != NULL && strcmp(info->uniforms[slot], uniform) == 0)
+            return N3DS_FX_UNIFORM_BASE + (int32_t)kind * 16 + slot;
+    }
     return -1;
 }
 
-static int32_t C3D_shaderGetSamplerIndex(
-    MAYBE_UNUSED Renderer* base, MAYBE_UNUSED int32_t shaderIndex, MAYBE_UNUSED char* uniform) {
+static int32_t C3D_shaderGetSamplerIndex(Renderer* base, int32_t shaderIndex, char* uniform) {
     assert(base != NULL);
+    N3DSRenderer* renderer = (N3DSRenderer*)base;
+    if (C3D_shaderFxKind(renderer, shaderIndex) == N3DS_FX_COLOR_GRADE && uniform != NULL &&
+        strcmp(uniform, "lut_tex") == 0)
+        return 1;
     return -1;
 }
 
-static void C3D_shaderSetUniformF(MAYBE_UNUSED Renderer* base, MAYBE_UNUSED int32_t handle,
-    MAYBE_UNUSED int32_t count, MAYBE_UNUSED float value1, MAYBE_UNUSED float value2,
-    MAYBE_UNUSED float value3, MAYBE_UNUSED float value4) {
-    assert(base != NULL);
+static void C3D_fxStoreUniform(N3DSRenderer* renderer, int32_t handle, const float* values,
+    uint32_t count) {
+    int32_t local = handle - N3DS_FX_UNIFORM_BASE;
+    if (local < 0) return;
+    int32_t kind = local / 16;
+    int32_t slot = local % 16;
+    if (kind <= N3DS_FX_NONE || kind >= N3DS_FX_KIND_COUNT || slot >= 4) return;
+    if (count > 4u) count = 4u;
+    for (uint32_t i = 0; i < count; ++i)
+        renderer->fxUniforms[kind][slot][i] = values[i];
+    if (C3D_shaderFxKind(renderer, renderer->base.currentShader) == (uint8_t)kind)
+        C3D_pushFx(renderer);
 }
 
-static void C3D_shaderSetUniformFArray(MAYBE_UNUSED Renderer* base,
-    MAYBE_UNUSED int32_t handle, MAYBE_UNUSED float* values, MAYBE_UNUSED uint32_t count) {
+static void C3D_shaderSetUniformF(Renderer* base, int32_t handle, int32_t count, float value1,
+    float value2, float value3, float value4) {
     assert(base != NULL);
+    const float values[4] = {value1, value2, value3, value4};
+    C3D_fxStoreUniform((N3DSRenderer*)base, handle, values, count > 0 ? (uint32_t)count : 0u);
 }
 
-static void C3D_shaderSetUniformI(MAYBE_UNUSED Renderer* base, MAYBE_UNUSED int32_t handle,
-    MAYBE_UNUSED int32_t count, MAYBE_UNUSED int32_t value1, MAYBE_UNUSED int32_t value2,
-    MAYBE_UNUSED int32_t value3, MAYBE_UNUSED int32_t value4) {
+static void C3D_shaderSetUniformFArray(
+    Renderer* base, int32_t handle, float* values, uint32_t count) {
     assert(base != NULL);
+    if (values == NULL) return;
+    C3D_fxStoreUniform((N3DSRenderer*)base, handle, values, count);
 }
 
-static uint32_t C3D_spriteGetTexture(
-    MAYBE_UNUSED Renderer* base, MAYBE_UNUSED int32_t tpagIndex) {
+static void C3D_shaderSetUniformI(Renderer* base, int32_t handle, int32_t count, int32_t value1,
+    int32_t value2, int32_t value3, int32_t value4) {
     assert(base != NULL);
-    return 0u;
+    const float values[4] = {(float)value1, (float)value2, (float)value3, (float)value4};
+    C3D_fxStoreUniform((N3DSRenderer*)base, handle, values, count > 0 ? (uint32_t)count : 0u);
+}
+
+static uint32_t C3D_spriteGetTexture(MAYBE_UNUSED Renderer* base, int32_t tpagIndex) {
+    assert(base != NULL);
+    return tpagIndex >= 0 ? N3DS_FX_TEXTURE_BASE + (uint32_t)tpagIndex : 0u;
 }
 
 static uint32_t C3D_surfaceGetTexture(
@@ -6608,15 +6781,21 @@ static bool C3D_textureGetUVs(
     return true;
 }
 
-static void C3D_textureSetStage(
-    MAYBE_UNUSED Renderer* base, MAYBE_UNUSED int32_t slot, MAYBE_UNUSED uint32_t texID) {
+static void C3D_textureSetStage(Renderer* base, int32_t slot, uint32_t texID) {
     assert(base != NULL);
+    if (slot != 1) return;
+    N3DSRenderer* renderer = (N3DSRenderer*)base;
+    renderer->fxSamplerTpag =
+        texID >= N3DS_FX_TEXTURE_BASE ? (int32_t)(texID - N3DS_FX_TEXTURE_BASE) : -1;
+    if (C3D_shaderFxKind(renderer, base->currentShader) == N3DS_FX_COLOR_GRADE)
+        C3D_pushFx(renderer);
 }
 
 static bool C3D_shaderIsCompiled(
     Renderer* base, int32_t shader) {
     assert(base != NULL);
     N3DSRenderer* renderer = (N3DSRenderer*)base;
+    if (C3D_shaderFxKind(renderer, shader) != N3DS_FX_NONE) return true;
     return shader >= 0 && (uint32_t)shader < base->dataWin->shdr.count &&
         renderer->premultiplyAlphaShaders[shader];
 }
@@ -6682,10 +6861,14 @@ static void C3D_init(Renderer* base, DataWin* dataWin) {
     gLinearReclaimRenderer = renderer;
     if (dataWin->shdr.count > 0) {
         renderer->premultiplyAlphaShaders = safeCalloc(dataWin->shdr.count, sizeof(bool));
-        for (uint32_t i = 0; i < dataWin->shdr.count; ++i)
+        renderer->shaderFxKinds = safeCalloc(dataWin->shdr.count, sizeof(uint8_t));
+        for (uint32_t i = 0; i < dataWin->shdr.count; ++i) {
             renderer->premultiplyAlphaShaders[i] =
                 C3D_isPremultiplyAlphaShader(&dataWin->shdr.shaders[i]);
+            renderer->shaderFxKinds[i] = C3D_classifyFxShader(&dataWin->shdr.shaders[i]);
+        }
     }
+    renderer->fxSamplerTpag = -1;
     if (!n3ds_c3dInit(&renderer->drawContext, N3DS_C3D_MAX_QUADS)) {
         C3D_setError(renderer, "Failed to initialize 3DS draw context");
         return;
@@ -6694,6 +6877,7 @@ static void C3D_init(Renderer* base, DataWin* dataWin) {
     renderer->drawContext.forceNearest = renderer->filteringOff;
     renderer->drawContext.finishDraws = C3D_finishVertexStream;
     renderer->drawContext.finishDrawsUser = renderer;
+    renderer->drawContext.targetSize = C3D_fxTargetSize;
     n3ds_c3dSetTexFilter(&renderer->drawContext, base->texFilter);
     renderer->topTarget = C3D_RenderTargetCreate(
         N3DS_TOP_HEIGHT, C3D_primaryWidth(renderer), GPU_RB_RGBA8, -1);
@@ -6752,6 +6936,7 @@ static void C3D_destroy(Renderer* base) {
     }
     free(renderer->surfaces);
     free(renderer->premultiplyAlphaShaders);
+    free(renderer->shaderFxKinds);
     arrfree(renderer->freeRuntimeTpagIndices);
     arrfree(renderer->freeSurfaceSpriteSurfaces);
     arrfree(renderer->pendingSurfaceFrees);
@@ -7241,6 +7426,8 @@ Renderer* C3D_create(const N3DSRunnerSettings* settings) {
 #endif
     renderer->halfResApplicationSurface = halfResApplicationSurface;
     renderer->atlasTextureCacheBytes = (uint32_t)settings->atlasTextureCacheMb * 1024u * 1024u;
+    if (renderer->atlasTextureCacheBytes > n3ds_getTextureCacheBytes())
+        renderer->atlasTextureCacheBytes = n3ds_getTextureCacheBytes();
     renderer->base.drawColor = 0xFFFFFFu;
     renderer->base.drawAlpha = 1.0f;
     renderer->base.drawFont = -1;

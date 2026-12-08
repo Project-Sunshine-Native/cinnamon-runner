@@ -9,13 +9,20 @@
 #include "runner_gamepad.h"
 #include "runner_keyboard.h"
 
+enum { TIME_INPUT_COUNT = 10 };
+
 // ownership ids as the data.win sets them in obj_time for input_held, input_pressed, and input_released
-enum {
-    TIME_INPUT_COUNT = 10,
-    TIME_HELD_OWNER = 233798,
-    TIME_PRESSED_OWNER = 233797,
-    TIME_RELEASED_OWNER = 234378,
+static const struct {
+    const char* title;
+    intptr_t held, pressed, released;
+} timeOwners[] = {
+    { "DELTARUNE Chapter 3", 233230, 233228, 233231 },
+    { "DELTARUNE Chapter 5", 233798, 233797, 234378 },
 };
+
+static intptr_t timeHeldOwner, timePressedOwner, timeReleasedOwner;
+
+bool (*NativeChapter5Time_inputOverride)(VMContext* ctx, bool* down, uint32_t* mask) = nullptr;
 
 static struct {
     int32_t paused, quitTimer, fullscreenToggle, gamepadCheckTimer, quicksaved;
@@ -61,9 +68,9 @@ static bool timeStep(VMContext* ctx, RValue* outResult) {
     Instance* controller = Chapter5_firstInstance(ctx, cache.controllerObject);
     if (controller == nullptr) return false;
     GMLArray* keys = timeInputArray(Instance_getSelfVar(global, cache.inputK), 0);
-    GMLArray* held = timeInputArray(Instance_getSelfVar(global, cache.inputHeld), TIME_HELD_OWNER);
-    GMLArray* pressed = timeInputArray(Instance_getSelfVar(global, cache.inputPressed), TIME_PRESSED_OWNER);
-    GMLArray* released = timeInputArray(Instance_getSelfVar(global, cache.inputReleased), TIME_RELEASED_OWNER);
+    GMLArray* held = timeInputArray(Instance_getSelfVar(global, cache.inputHeld), timeHeldOwner);
+    GMLArray* pressed = timeInputArray(Instance_getSelfVar(global, cache.inputPressed), timePressedOwner);
+    GMLArray* released = timeInputArray(Instance_getSelfVar(global, cache.inputReleased), timeReleasedOwner);
     if (keys == nullptr || held == nullptr || pressed == nullptr || released == nullptr ||
         held == pressed || held == released || pressed == released) return false;
 
@@ -108,6 +115,9 @@ static bool timeStep(VMContext* ctx, RValue* outResult) {
 
     int32_t device = gamepad ? RValue_toInt32(Instance_getSelfVar(controller, cache.gamepadId)) : -1;
     RunnerGamepadState* pads = gamepad ? runner->gamepads : nullptr;
+    bool overrideDown[TIME_INPUT_COUNT] = { false };
+    uint32_t overrideMask = 0;
+    if (NativeChapter5Time_inputOverride != nullptr && !NativeChapter5Time_inputOverride(ctx, overrideDown, &overrideMask)) overrideMask = 0;
     for (int32_t i = 0; i < TIME_INPUT_COUNT; i++) {
         bool down = RunnerKeyboard_check(runner->keyboard, RValue_toInt32(GMLArray_get(keys, i)));
         if (!down && gamepad) {
@@ -123,6 +133,7 @@ static bool timeStep(VMContext* ctx, RValue* outResult) {
                 Instance_setSelfVar(self, cache.returnValue, RValue_makeReal(down ? 1 : 0));
             }
         }
+        if (overrideMask & (1u << i)) down = overrideDown[i];
         RValue previous = GMLArray_get(held, i);
         bool press = down && timeEqual(previous, 0, epsilon);
         bool release = !down && timeEqual(previous, 1, epsilon);
@@ -132,12 +143,22 @@ static bool timeStep(VMContext* ctx, RValue* outResult) {
         RValue_copyIntoSlot(GMLArray_slot(released, i), RValue_makeInt32(release ? 1 : 0));
         RValue_copyIntoSlot(GMLArray_slot(held, i), RValue_makeInt32(down ? 1 : 0));
     }
-    ctx->currentArrayOwner = (void*)(intptr_t)TIME_HELD_OWNER;
+    ctx->currentArrayOwner = (void*)(intptr_t)timeHeldOwner;
     *outResult = RValue_makeUndefined();
     return true;
 }
 
 void NativeChapter5Time_register(VMContext* ctx) {
+    NativeChapter5Time_inputOverride = nullptr;
+    const char* title = ctx->dataWin->gen8.displayName;
+    size_t match = sizeof(timeOwners) / sizeof(timeOwners[0]);
+    for (size_t i = 0; i < sizeof(timeOwners) / sizeof(timeOwners[0]); i++) {
+        if (title != nullptr && strcmp(title, timeOwners[i].title) == 0) match = i;
+    }
+    if (match == sizeof(timeOwners) / sizeof(timeOwners[0])) return;
+    timeHeldOwner = timeOwners[match].held;
+    timePressedOwner = timeOwners[match].pressed;
+    timeReleasedOwner = timeOwners[match].released;
     cache.controllerObject = Chapter3_findObject(ctx, "obj_gamecontroller");
     if (cache.controllerObject < 0) return;
     if (!VM_registerNativeScript(ctx, "gml_Object_obj_time_Step_1", timeStep)) return;

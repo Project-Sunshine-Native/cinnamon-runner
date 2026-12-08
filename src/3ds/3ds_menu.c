@@ -1,6 +1,7 @@
 #include "3ds_overlay.h"
 #include "3ds_file_system.h"
 #include "3ds_settings.h"
+#include "3ds_platform_config.h"
 #include "3ds_menu_icon.h"
 #include "3ds_menu_intro.h"
 #include "../audio/3ds/3ds_audio_system.h"
@@ -921,9 +922,15 @@ static void n3ds_menuSettingsInput(N3DSMenu* menu, N3DSMenuGame* game, u32 down,
     if (setting != NULL && (activate || left != right)) {
         void* object = menu->page == N3DS_MENU_LAUNCHER_OPTIONS ? (void*)&menu->launcher : (void*)&menu->edit;
         int32_t* value = n3ds_settingValue(object, setting);
+        int maxValue = setting->max;
+        if (strcmp(setting->key, "atlasTextureCacheMb") == 0) {
+            int cacheMax = (int)(n3ds_getTextureCacheBytes() / MB);
+            cacheMax -= cacheMax % setting->step;
+            if (cacheMax < maxValue) maxValue = cacheMax;
+        }
         *value += direction * setting->step;
-        if (*value < setting->min) *value = setting->max;
-        if (*value > setting->max) *value = setting->min;
+        if (*value < setting->min) *value = maxValue;
+        if (*value > maxValue) *value = setting->min;
         if (menu->page == N3DS_MENU_LAUNCHER_OPTIONS) n3ds_menuApplyVolumes(menu);
         n3ds_menuPlaySound(menu, 1);
     } else if (menu->page == N3DS_MENU_KEYS && menu->option < N3DS_KEY_MAPPING_COUNT) {

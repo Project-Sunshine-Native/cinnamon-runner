@@ -156,6 +156,13 @@ void NativeChapter3TunnelSlasher_register(VMContext* ctx);
 void NativeChapter3SwordTunnelSword_register(VMContext* ctx);
 void NativeChapter3PointingStar_register(VMContext* ctx);
 void NativeChapter3ViewGet_register(VMContext* ctx);
+void NativeChapter3Ossafe_register(VMContext* ctx);
+void NativeChapter3RhythmgameDraw_register(VMContext* ctx);
+void NativeChapter3AudienceDraw_register(VMContext* ctx);
+void NativeChapter3DrawTextOutline_register(VMContext* ctx);
+void NativeChapter3SpotlightSoloDraw_register(VMContext* ctx);
+void NativeChapter3RhythmgameChartStep_register(VMContext* ctx);
+void NativeChapter3RhythmButtons_register(VMContext* ctx);
 void NativeChapter5ToweryParticle_register(VMContext* ctx);
 void NativeChapter5ParallaxCliffs_register(VMContext* ctx);
 void NativeChapter5FloweryToweryPillars_register(VMContext* ctx);
@@ -167,6 +174,8 @@ void NativeChapter5FloweryTowerDecoration_register(VMContext* ctx);
 void NativeChapter5Lerpvar_register(VMContext* ctx);
 void NativeChapter5Ripples_register(VMContext* ctx);
 void NativeChapter5ShaderHooks_register(VMContext* ctx);
+void NativeChapter5LutGrades_register(VMContext* ctx);
+void NativeChapter5RotateCapture_register(VMContext* ctx);
 void NativeChapter5Orangeheart_register(VMContext* ctx);
 void NativeChapter5Time_register(VMContext* ctx);
 void NativeChapter5ParallaxBackground_register(VMContext* ctx);
@@ -329,6 +338,14 @@ static void registerDeltaruneChapter3(VMContext* ctx) {
     NativeChapter3SwordTunnelSword_register(ctx);
     NativeChapter3PointingStar_register(ctx);
     NativeChapter3ViewGet_register(ctx);
+    NativeChapter5Time_register(ctx);
+    NativeChapter3RhythmgameDraw_register(ctx);
+    NativeChapter3Ossafe_register(ctx);
+    NativeChapter3AudienceDraw_register(ctx);
+    NativeChapter3DrawTextOutline_register(ctx);
+    NativeChapter3SpotlightSoloDraw_register(ctx);
+    NativeChapter3RhythmgameChartStep_register(ctx);
+    NativeChapter3RhythmButtons_register(ctx);
 }
 
 // We dont want the scripts running on a different completely unrelated game, so we'll check to see if the name here matches the running games name in the GEN8 chunk. If not, dont run the scripts
@@ -355,6 +372,8 @@ void NativeScripts_registerAll(VMContext* ctx) {
         NativeChapter5Lerpvar_register(ctx);
         NativeChapter5Ripples_register(ctx);
         NativeChapter5ShaderHooks_register(ctx);
+        NativeChapter5LutGrades_register(ctx);
+        NativeChapter5RotateCapture_register(ctx);
         NativeChapter2HeartStep_register(ctx);
         NativeChapter5Orangeheart_register(ctx);
         NativeChapter2SelectionMatrix_register(ctx);
