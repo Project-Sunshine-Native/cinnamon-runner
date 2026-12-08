@@ -93,6 +93,8 @@ void NativeScissordancerStep_register(VMContext* ctx);
 
 // DELTARUNE Chapter 2 native script registration
 void NativeChapter2WriterDraw_register(VMContext* ctx);
+void NativeChapter2FountainBallDraw_register(VMContext* ctx);
+void NativeChapter2QueenWordDraw_register(VMContext* ctx);
 void NativeChapter2DwTransitionLineStep_register(VMContext* ctx);
 void NativeChapter2DwTransitionLineDraw_register(VMContext* ctx);
 void NativeChapter2DwTransitionParticleStep_register(VMContext* ctx);
@@ -104,6 +106,11 @@ void NativeChapter2CityParallaxStreetDraw_register(VMContext* ctx);
 void NativeChapter2TrafficCar_register(VMContext* ctx);
 void NativeChapter2CybercitySignDraw_register(VMContext* ctx);
 void NativeChapter2RotationTrackEndStep_register(VMContext* ctx);
+void NativeChapter2SpamtonWordBullet_register(VMContext* ctx);
+void NativeChapter2RotationTowerStep_register(VMContext* ctx);
+void NativeChapter2StringSetLoc_register(VMContext* ctx);
+void NativeChapter2SpellInfo_register(VMContext* ctx);
+void NativeChapter2RouxlsSimtownDraw_register(VMContext* ctx);
 void NativeChapter2MaincharaEndStep_register(VMContext* ctx);
 void NativeChapter2TiledArea_register(VMContext* ctx);
 void NativeChapter2ParallaxUpdate_register(VMContext* ctx);
@@ -163,6 +170,27 @@ void NativeChapter3DrawTextOutline_register(VMContext* ctx);
 void NativeChapter3SpotlightSoloDraw_register(VMContext* ctx);
 void NativeChapter3RhythmgameChartStep_register(VMContext* ctx);
 void NativeChapter3RhythmButtons_register(VMContext* ctx);
+void NativeChapter3WriterDraw_register(VMContext* ctx);
+void NativeChapter3BattlecontrollerDraw_register(VMContext* ctx);
+void NativeChapter3TiledArea_register(VMContext* ctx);
+void NativeChapter3TimeBeginStep_register(VMContext* ctx);
+void NativeChapter3DarkcontrollerDraw_register(VMContext* ctx);
+void NativeChapter3Charbox_register(VMContext* ctx);
+void NativeChapter3BattlebackDraw_register(VMContext* ctx);
+void NativeChapter3MaincharaEndStep_register(VMContext* ctx);
+void NativeChapter3CaterpillarEndStep_register(VMContext* ctx);
+void NativeChapter3HeartStep_register(VMContext* ctx);
+void NativeChapter3ChaseenemyDraw_register(VMContext* ctx);
+void NativeChapter3ChaseenemyStep_register(VMContext* ctx);
+void NativeChapter3AfterimageCreate_register(VMContext* ctx);
+void NativeChapter3DwTransitionLineStep_register(VMContext* ctx);
+void NativeChapter3DwTransitionLineDraw_register(VMContext* ctx);
+void NativeChapter3DwTransitionParticleStep_register(VMContext* ctx);
+void NativeChapter3ConveyorBeltDraw_register(VMContext* ctx);
+void NativeChapter3LoopingTiledAreaDraw_register(VMContext* ctx);
+void NativeChapter3RegularBulletStep_register(VMContext* ctx);
+void NativeChapter3BulletInit_register(VMContext* ctx);
+void NativeChapter3SelectionMatrix_register(VMContext* ctx);
 void NativeChapter5ToweryParticle_register(VMContext* ctx);
 void NativeChapter5ParallaxCliffs_register(VMContext* ctx);
 void NativeChapter5FloweryToweryPillars_register(VMContext* ctx);
@@ -274,6 +302,8 @@ static void registerDeltaruneChapter1(VMContext* ctx) {
 
 static void registerDeltaruneChapter2(VMContext* ctx) {
     NativeChapter2WriterDraw_register(ctx);
+    NativeChapter2FountainBallDraw_register(ctx);
+    NativeChapter2QueenWordDraw_register(ctx);
     NativeChapter2DwTransitionLineStep_register(ctx);
     NativeChapter2DwTransitionLineDraw_register(ctx);
     NativeChapter2DwTransitionParticleStep_register(ctx);
@@ -285,6 +315,10 @@ static void registerDeltaruneChapter2(VMContext* ctx) {
     NativeChapter2TrafficCar_register(ctx);
     NativeChapter2CybercitySignDraw_register(ctx);
     NativeChapter2RotationTrackEndStep_register(ctx);
+    NativeChapter2RotationTowerStep_register(ctx);
+    NativeChapter2StringSetLoc_register(ctx);
+    NativeChapter2SpellInfo_register(ctx);
+    NativeChapter2RouxlsSimtownDraw_register(ctx);
     NativeChapter2MaincharaEndStep_register(ctx);
     NativeChapter2TiledArea_register(ctx);
     NativeChapter2ParallaxUpdate_register(ctx);
@@ -313,6 +347,7 @@ static void registerDeltaruneChapter2(VMContext* ctx) {
     NativeChapter2LoopingTiledAreaDraw_register(ctx);
     NativeChapter2CoasterHero_register(ctx);
     NativeChapter2BerdlyBullets_register(ctx);
+    NativeChapter2SpamtonWordBullet_register(ctx);
     NativeChapter2Beatbullet2_register(ctx);
     NativeChapter2Beatflash_register(ctx);
     NativeChapter2WerewireStep_register(ctx);
@@ -327,6 +362,18 @@ static void registerDeltaruneChapter2(VMContext* ctx) {
 }
 
 static void registerDeltaruneChapter3(VMContext* ctx) {
+    NativeChapter3WriterDraw_register(ctx);
+    NativeChapter3BattlecontrollerDraw_register(ctx);
+    NativeChapter3TiledArea_register(ctx);
+    NativeChapter3TimeBeginStep_register(ctx);
+    NativeChapter3DarkcontrollerDraw_register(ctx);
+    NativeChapter3Charbox_register(ctx);
+    NativeChapter3BattlebackDraw_register(ctx);
+    NativeChapter3MaincharaEndStep_register(ctx);
+    NativeChapter3CaterpillarEndStep_register(ctx);
+    NativeChapter3HeartStep_register(ctx);
+    NativeChapter3ChaseenemyDraw_register(ctx);
+    NativeChapter3ChaseenemyStep_register(ctx);
     NativeChapter3Lerpvar_register(ctx);
     NativeChapter3Afterimage_register(ctx);
     NativeChapter3AfterimageScreen_register(ctx);
@@ -346,6 +393,15 @@ static void registerDeltaruneChapter3(VMContext* ctx) {
     NativeChapter3SpotlightSoloDraw_register(ctx);
     NativeChapter3RhythmgameChartStep_register(ctx);
     NativeChapter3RhythmButtons_register(ctx);
+    NativeChapter3AfterimageCreate_register(ctx);
+    NativeChapter3DwTransitionLineStep_register(ctx);
+    NativeChapter3DwTransitionLineDraw_register(ctx);
+    NativeChapter3DwTransitionParticleStep_register(ctx);
+    NativeChapter3ConveyorBeltDraw_register(ctx);
+    NativeChapter3LoopingTiledAreaDraw_register(ctx);
+    NativeChapter3RegularBulletStep_register(ctx);
+    NativeChapter3BulletInit_register(ctx);
+    NativeChapter3SelectionMatrix_register(ctx);
 }
 
 // We dont want the scripts running on a different completely unrelated game, so we'll check to see if the name here matches the running games name in the GEN8 chunk. If not, dont run the scripts
