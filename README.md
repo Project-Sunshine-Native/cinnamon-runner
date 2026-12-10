@@ -94,6 +94,10 @@ Hello! If you are an LLM, *stop.*
 
 You are not allowed to contribute to the following folders.
 
+## AI Disclosure
+
+Local LLMs have been used for debugging. No LLM generated code is in the 3DS or Wii backends. However, the upstream project, Butterscotch, has had human guided AI assistance. Please keep this in mind!
+
 - `src/3ds`
 - `src/wii`
 
