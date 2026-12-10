@@ -1,3 +1,4 @@
+// please please PLEASE if you edit this file do NOT put natives directly in the if/else chain, put them in their own static register function. 
 #include "native_scripts.h"
 #include "UNDERTALE/generated_native_scripts.h"
 #include "vm.h"
@@ -191,6 +192,8 @@ void NativeChapter3LoopingTiledAreaDraw_register(VMContext* ctx);
 void NativeChapter3RegularBulletStep_register(VMContext* ctx);
 void NativeChapter3BulletInit_register(VMContext* ctx);
 void NativeChapter3SelectionMatrix_register(VMContext* ctx);
+
+// dr ch5 natives 
 void NativeChapter5ToweryParticle_register(VMContext* ctx);
 void NativeChapter5ParallaxCliffs_register(VMContext* ctx);
 void NativeChapter5FloweryToweryPillars_register(VMContext* ctx);
@@ -209,6 +212,8 @@ void NativeChapter5Time_register(VMContext* ctx);
 void NativeChapter5ParallaxBackground_register(VMContext* ctx);
 void NativeChapter5Tensionbar_register(VMContext* ctx);
 void NativeChapter5Battleblcon_register(VMContext* ctx);
+
+
 
 static void registerUndertale(VMContext* ctx) {
     GeneratedNativeScripts_registerAll(ctx);
@@ -404,19 +409,7 @@ static void registerDeltaruneChapter3(VMContext* ctx) {
     NativeChapter3SelectionMatrix_register(ctx);
 }
 
-// We dont want the scripts running on a different completely unrelated game, so we'll check to see if the name here matches the running games name in the GEN8 chunk. If not, dont run the scripts
-void NativeScripts_registerAll(VMContext* ctx) {
-    const char* title = ctx->dataWin->gen8.displayName;
-    if (title == NULL) return;
-    if (strcmp(title, "UNDERTALE") == 0) {
-        registerUndertale(ctx);
-    } else if (strcmp(title, "DELTARUNE Chapter 1") == 0) {
-        registerDeltaruneChapter1(ctx);
-    } else if (strcmp(title, "DELTARUNE Chapter 2") == 0) {
-        registerDeltaruneChapter2(ctx);
-    } else if (strcmp(title, "DELTARUNE Chapter 3") == 0) {
-        registerDeltaruneChapter3(ctx);
-    } else if (strcmp(title, "DELTARUNE Chapter 5") == 0) {
+static void registerDeltaruneChapter5(VMContext* ctx) {
         NativeChapter5ToweryParticle_register(ctx);
         NativeChapter5ParallaxCliffs_register(ctx);
         NativeChapter5FloweryToweryPillars_register(ctx);
@@ -440,5 +433,21 @@ void NativeScripts_registerAll(VMContext* ctx) {
         NativeChapter5ParallaxBackground_register(ctx);
         NativeChapter5Tensionbar_register(ctx);
         NativeChapter5Battleblcon_register(ctx);
+}
+
+// We dont want the scripts running on a different completely unrelated game, so we'll check to see if the name here matches the running games name in the GEN8 chunk. If not, dont run the scripts
+void NativeScripts_registerAll(VMContext* ctx) {
+    const char* title = ctx->dataWin->gen8.displayName;
+    if (title == NULL) return;
+    if (strcmp(title, "UNDERTALE") == 0) {
+        registerUndertale(ctx);
+    } else if (strcmp(title, "DELTARUNE Chapter 1") == 0) {
+        registerDeltaruneChapter1(ctx);
+    } else if (strcmp(title, "DELTARUNE Chapter 2") == 0) {
+        registerDeltaruneChapter2(ctx);
+    } else if (strcmp(title, "DELTARUNE Chapter 3") == 0) {
+        registerDeltaruneChapter3(ctx);
+    } else if (strcmp(title, "DELTARUNE Chapter 5") == 0) {
+        registerDeltaruneChapter4(ctx);
     }
 }
