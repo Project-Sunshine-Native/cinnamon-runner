@@ -448,6 +448,6 @@ void NativeScripts_registerAll(VMContext* ctx) {
     } else if (strcmp(title, "DELTARUNE Chapter 3") == 0) {
         registerDeltaruneChapter3(ctx);
     } else if (strcmp(title, "DELTARUNE Chapter 5") == 0) {
-        registerDeltaruneChapter4(ctx);
+        registerDeltaruneChapter5(ctx);
     }
 }
