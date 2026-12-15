@@ -38,6 +38,8 @@
 #define N3DS_ATLAS_BLOCK_ROOM_MANIFEST 0x4D4F4F52u
 #define N3DS_ROOM_MANIFEST_MAGIC 0x4D52334Eu
 #define N3DS_ROOM_MANIFEST_VERSION 2u
+#define N3DS_ATLAS_BLOCK_PALETTE_SWAPS 0x534C4150u
+#define N3DS_PALETTE_SWAPS_VERSION 1u
 #define N3DS_TPAG_BINDINGS_VERSION 2u
 #define N3DS_ATLAS_PAGE_FORMAT_ETC1A4 1u
 #define N3DS_ATLAS_PAGE_FORMAT_L4 3u
@@ -244,6 +246,17 @@ typedef struct {
 } N3DSRoomTileLookupEntry;
 
 typedef struct {
+    int32_t paletteTpag;
+    int32_t sourceTpag;
+    uint32_t column;
+} N3DSPaletteVariantKey;
+
+typedef struct {
+    N3DSPaletteVariantKey key;
+    uint32_t value;
+} N3DSPaletteVariantEntry;
+
+typedef struct {
     bool loaded;
     char atlasPath[256];
     FILE* fp;
@@ -267,6 +280,9 @@ typedef struct {
     uint32_t embeddedTpagBindingSize;
     uint32_t embeddedRoomManifestOffset;
     uint32_t embeddedRoomManifestSize;
+    uint32_t embeddedPaletteSwapOffset;
+    uint32_t embeddedPaletteSwapSize;
+    N3DSPaletteVariantEntry* paletteVariants;
     uint8_t* ioBuffer;
     uint32_t ioBufferSize;
     uint32_t residentBytes;
@@ -377,6 +393,9 @@ typedef struct {
     uint8_t* shaderFxKinds;
     float fxUniforms[N3DS_FX_KIND_COUNT][4][4];
     int32_t fxSamplerTpag;
+    bool palSwapActive;
+    int32_t palSwapPaletteTpag;
+    float palSwapIndex;
     N3DSViewportCache viewportCache;
     bool drawContextReady;
     bool ready;
@@ -1948,6 +1967,9 @@ static void C3D_loadAtlasDirectory(
             version == N3DS_ROOM_MANIFEST_VERSION) {
             renderer->atlas.embeddedRoomManifestOffset = offset;
             renderer->atlas.embeddedRoomManifestSize = size;
+        } else if (type == N3DS_ATLAS_BLOCK_PALETTE_SWAPS && version == N3DS_PALETTE_SWAPS_VERSION) {
+            renderer->atlas.embeddedPaletteSwapOffset = offset;
+            renderer->atlas.embeddedPaletteSwapSize = size;
         }
     }
 }
@@ -2183,6 +2205,7 @@ static void C3D_destroyAtlas(N3DSRenderer* renderer) {
     free(renderer->atlas.tileEntries);
     hmfree(renderer->atlas.tileLookup);
     hmfree(renderer->atlas.tilemapLookup);
+    hmfree(renderer->atlas.paletteVariants);
     free(renderer->atlas.pages);
     free(renderer->atlas.roomWantedPages);
     free(renderer->atlas.data);
@@ -2560,6 +2583,48 @@ static bool C3D_loadTpagBindingsFile(
     renderer->tpagBindingCount = tpagCount;
     renderer->runtimeTpagStart = tpagCount;
     return true;
+}
+
+static void C3D_loadEmbedPaletteVariants(N3DSRenderer* renderer) {
+    uint32_t size = renderer->atlas.embeddedPaletteSwapSize;
+    if (renderer->atlas.embeddedPaletteSwapOffset == 0u || size < 4u ||
+        renderer->atlas.atlasPath[0] == '\0')
+        return;
+    FILE* fp = n3ds_fsOpenReadPath(renderer->atlas.atlasPath);
+    if (fp == NULL) return;
+    uint8_t header[4];
+    if (fseek(fp, (long)renderer->atlas.embeddedPaletteSwapOffset, SEEK_SET) == 0 &&
+        fread(header, 1, sizeof(header), fp) == sizeof(header)) {
+        uint32_t count = C3D_readLe32(header);
+        if ((uint64_t)count * 16u <= (uint64_t)(size - 4u)) {
+            for (uint32_t i = 0; i < count; ++i) {
+                uint8_t row[16];
+                if (fread(row, 1, sizeof(row), fp) != sizeof(row)) break;
+                uint32_t itemIndex = C3D_readLe32(row + 12u);
+                if (!C3D_atlasItemIsDrawable(renderer, itemIndex)) continue;
+                N3DSPaletteVariantKey key = {
+                    .paletteTpag = (int32_t)C3D_readLe32(row + 0u),
+                    .sourceTpag = (int32_t)C3D_readLe32(row + 4u),
+                    .column = C3D_readLe16(row + 8u),
+                };
+                hmput(renderer->atlas.paletteVariants, key, itemIndex);
+            }
+        }
+    }
+    fclose(fp);
+}
+
+static N3DSAtlasItem* C3D_findPaletteVariant(
+    N3DSRenderer* renderer, int32_t paletteTpag, int32_t sourceTpag, uint32_t column) {
+    if (renderer->atlas.paletteVariants == NULL) return NULL;
+    N3DSPaletteVariantKey key = {
+        .paletteTpag = paletteTpag,
+        .sourceTpag = sourceTpag,
+        .column = column,
+    };
+    ptrdiff_t index = hmgeti(renderer->atlas.paletteVariants, key);
+    if (index < 0) return NULL;
+    return &renderer->atlas.items[renderer->atlas.paletteVariants[index].value];
 }
 
 static bool C3D_loadEmbedTpagBindings(N3DSRenderer* renderer, DataWin* dataWin) {
@@ -3024,7 +3089,23 @@ static void C3D_drawAtlas(N3DSRenderer* renderer, int32_t tpagIndex, N3DSAtlasSo
         !C3D_getAtlasBinding(renderer, tpagIndex, NULL, &item)) {
         return;
     }
-    C3D_emitAtlas(renderer, item, src, mapper, dst, rgba);
+    if (!renderer->palSwapActive) {
+        C3D_emitAtlas(renderer, item, src, mapper, dst, rgba);
+        return;
+    }
+    float index = renderer->palSwapIndex > 0.0f ? renderer->palSwapIndex : 0.0f;
+    uint32_t column = (uint32_t)index;
+    float blend = index - (float)column;
+    N3DSAtlasItem* low = column == 0u
+        ? item
+        : C3D_findPaletteVariant(renderer, renderer->palSwapPaletteTpag, tpagIndex, column);
+    N3DSAtlasItem* high =
+        C3D_findPaletteVariant(renderer, renderer->palSwapPaletteTpag, tpagIndex, column + 1u);
+    if (low == NULL) low = item;
+    C3D_emitAtlas(renderer, low, src, mapper, dst, rgba);
+    uint32_t alpha = (uint32_t)((float)(rgba >> 24) * blend + 0.5f);
+    if (high != NULL && alpha > 0u)
+        C3D_emitAtlas(renderer, high, src, mapper, dst, (rgba & 0x00FFFFFFu) | (alpha << 24));
 }
 
 static bool C3D_tileArrayIndex(
@@ -6587,6 +6668,8 @@ static const N3DSFxShaderInfo kFxShaders[] = {
         {"u_blur_vector", "u_samples"}},
     {"shd_blur_radial", "uniform float sample_count", N3DS_FX_RADIAL_BLUR,
         {"texture_size", "blur_radius", "sample_count"}},
+    {"shd_pal_swapper", "u_palTexture", N3DS_FX_PAL_SWAP, {"u_paletteId"}},
+    {"shd_hsv_transform", "TransformHSV", N3DS_FX_HSV, {"_hsv"}},
 };
 
 typedef struct {
@@ -6649,11 +6732,47 @@ static uint8_t C3D_shaderFxKind(const N3DSRenderer* renderer, int32_t shaderInde
     return renderer->shaderFxKinds[shaderIndex];
 }
 
+static void C3D_hsvMatrix(const float hsv[4], float out[12]) {
+    float h = hsv[0] * (float)M_PI / 180.0f;
+    float s = hsv[1];
+    float v = hsv[2];
+    float u = v * s * cosf(h);
+    float w = v * s * sinf(h);
+    const float m[12] = {
+        0.299f * v + 0.701f * u + 0.168f * w,
+        0.587f * v - 0.587f * u + 0.330f * w,
+        0.114f * v - 0.114f * u - 0.497f * w,
+        0.0f,
+        0.299f * v - 0.299f * u - 0.328f * w,
+        0.587f * v + 0.413f * u + 0.035f * w,
+        0.114f * v - 0.114f * u + 0.292f * w,
+        0.0f,
+        0.299f * v - 0.300f * u + 1.250f * w,
+        0.587f * v - 0.588f * u - 1.050f * w,
+        0.114f * v + 0.886f * u - 0.203f * w,
+        0.0f,
+    };
+    memcpy(out, m, sizeof(m));
+}
+
 static void C3D_pushFx(N3DSRenderer* renderer) {
     N3DSC3DFx fx;
     memset(&fx, 0, sizeof(fx));
     uint8_t kind = renderer->renderState.fxSuppressed
         ? N3DS_FX_NONE : C3D_shaderFxKind(renderer, renderer->base.currentShader);
+    renderer->palSwapActive = kind == N3DS_FX_PAL_SWAP && renderer->fxSamplerTpag >= 0;
+    if (kind == N3DS_FX_PAL_SWAP) {
+        renderer->palSwapPaletteTpag = renderer->fxSamplerTpag;
+        renderer->palSwapIndex = renderer->fxUniforms[N3DS_FX_PAL_SWAP][0][0];
+        kind = N3DS_FX_NONE;
+    }
+    if (kind == N3DS_FX_HSV) {
+        fx.kind = N3DS_FX_COLOR_GRADE;
+        fx.params[0][0] = 1.0f;
+        C3D_hsvMatrix(renderer->fxUniforms[N3DS_FX_HSV][0], fx.grade);
+        n3ds_c3dSetFx(&renderer->drawContext, &fx);
+        return;
+    }
     if (kind == N3DS_FX_COLOR_GRADE && !C3D_findColorGrade(renderer->fxSamplerTpag, fx.grade))
         kind = N3DS_FX_NONE;
     if (kind != N3DS_FX_NONE) {
@@ -6706,9 +6825,10 @@ static int32_t C3D_shaderGetUniform(Renderer* base, int32_t shaderIndex, char* u
 static int32_t C3D_shaderGetSamplerIndex(Renderer* base, int32_t shaderIndex, char* uniform) {
     assert(base != NULL);
     N3DSRenderer* renderer = (N3DSRenderer*)base;
-    if (C3D_shaderFxKind(renderer, shaderIndex) == N3DS_FX_COLOR_GRADE && uniform != NULL &&
-        strcmp(uniform, "lut_tex") == 0)
-        return 1;
+    uint8_t kind = C3D_shaderFxKind(renderer, shaderIndex);
+    if (uniform == NULL) return -1;
+    if (kind == N3DS_FX_COLOR_GRADE && strcmp(uniform, "lut_tex") == 0) return 1;
+    if (kind == N3DS_FX_PAL_SWAP && strcmp(uniform, "u_palTexture") == 0) return 1;
     return -1;
 }
 
@@ -6787,8 +6907,8 @@ static void C3D_textureSetStage(Renderer* base, int32_t slot, uint32_t texID) {
     N3DSRenderer* renderer = (N3DSRenderer*)base;
     renderer->fxSamplerTpag =
         texID >= N3DS_FX_TEXTURE_BASE ? (int32_t)(texID - N3DS_FX_TEXTURE_BASE) : -1;
-    if (C3D_shaderFxKind(renderer, base->currentShader) == N3DS_FX_COLOR_GRADE)
-        C3D_pushFx(renderer);
+    uint8_t kind = C3D_shaderFxKind(renderer, base->currentShader);
+    if (kind == N3DS_FX_COLOR_GRADE || kind == N3DS_FX_PAL_SWAP) C3D_pushFx(renderer);
 }
 
 static bool C3D_shaderIsCompiled(
@@ -6915,6 +7035,7 @@ static void C3D_init(Renderer* base, DataWin* dataWin) {
     }
     if (!C3D_loadAtlas(renderer)) return;
     C3D_loadEmbedRoomManifest(renderer);
+    C3D_loadEmbedPaletteVariants(renderer);
     bool loadedEmbeddedBindings = C3D_loadEmbedTpagBindings(renderer, dataWin);
     if (!loadedEmbeddedBindings) {
         C3D_setError(renderer, "Failed to initialize 3DS texture bindings");

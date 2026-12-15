@@ -40,6 +40,8 @@ typedef enum {
     N3DS_FX_PINWHEEL,
     N3DS_FX_MOTION_BLUR,
     N3DS_FX_RADIAL_BLUR,
+    N3DS_FX_PAL_SWAP,
+    N3DS_FX_HSV,
     N3DS_FX_KIND_COUNT
 } N3DSFxKind;
 
