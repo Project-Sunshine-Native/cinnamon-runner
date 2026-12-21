@@ -4,13 +4,7 @@
 #pragma GCC optimize ("no-fast-math", "fp-contract=off")
 #endif
 
-#include "../chapter5_native_common.h"
-
-#include "renderer.h"
-
-#ifdef PLATFORM_3DS
-#include "3ds/3ds_renderer.h"
-#endif
+#include "ripple_native_common.h"
 
 static struct {
     int32_t surfRipples, ripples, curves, blend;
@@ -37,32 +31,6 @@ static void ripplesSetBlend(VMContext* ctx, int32_t mode) {
     Chapter3_callVoid(ctx, &cache.blendmode, &arg, 1);
 }
 
-static void ripplesBand(Renderer* renderer, GMLReal cx, GMLReal cy, GMLReal inner, GMLReal outer,
-    GMLReal yratio, uint32_t color, float alpha, int32_t segments) {
-    if (outer <= inner || alpha <= 0.0f) return;
-    if (inner < 0) inner = 0;
-#ifdef PLATFORM_3DS
-    if (C3D_drawEllipseRing(renderer, (float)cx, (float)cy, (float)inner, (float)outer, (float)yratio, color, alpha)) return;
-#endif
-    GMLReal step = (GMLReal)(2.0 * M_PI) / segments;
-    float previousInnerX = (float)(cx + inner), previousInnerY = (float)cy;
-    float previousOuterX = (float)(cx + outer), previousOuterY = (float)cy;
-    for (int32_t i = 1; i <= segments; ++i) {
-        GMLReal c = GMLReal_cos(step * i), s = GMLReal_sin(step * i);
-        float innerX = (float)(cx + inner * c), innerY = (float)(cy + inner * s / yratio);
-        float outerX = (float)(cx + outer * c), outerY = (float)(cy + outer * s / yratio);
-        renderer->vtable->drawTriangle(renderer, previousOuterX, previousOuterY, outerX, outerY,
-            previousInnerX, previousInnerY, color, color, color, alpha, false);
-        if (inner > 0) {
-            renderer->vtable->drawTriangle(renderer, previousInnerX, previousInnerY, outerX, outerY,
-                innerX, innerY, color, color, color, alpha, false);
-        }
-        previousInnerX = innerX;
-        previousInnerY = innerY;
-        previousOuterX = outerX;
-        previousOuterY = outerY;
-    }
-}
 // clean up
 static void ripplesDrawRing(VMContext* ctx, GMLReal cx, GMLReal cy, GMLReal rad, GMLReal radmax,
     GMLReal thickness, GMLReal yratio, int32_t banding, bool fading, uint32_t color) {
@@ -89,17 +57,17 @@ static void ripplesDrawRing(VMContext* ctx, GMLReal cx, GMLReal cy, GMLReal rad,
     GMLReal inner = rad - thickness;
     if (banding == 0) {
         GMLReal rim = thickness / (GMLReal)3.0;
-        ripplesBand(renderer, cx, cy, inner, inner + rim, yratio, color, (float)(0.6 * fade), segments);
-        ripplesBand(renderer, cx, cy, inner + rim, inner + rim * 2, yratio, color, (float)(0.8 * fade), segments);
-        ripplesBand(renderer, cx, cy, inner + rim * 2, rad, yratio, color, (float)fade, segments);
+        NativeRipple_drawBand(renderer, cx, cy, inner, inner + rim, yratio, color, (float)(0.6 * fade), segments);
+        NativeRipple_drawBand(renderer, cx, cy, inner + rim, inner + rim * 2, yratio, color, (float)(0.8 * fade), segments);
+        NativeRipple_drawBand(renderer, cx, cy, inner + rim * 2, rad, yratio, color, (float)fade, segments);
     } else if (banding == 1) {
         GMLReal start = inner > 0 ? inner : 0;
         for (int32_t i = 0; i < 6; ++i) {
             GMLReal a = start + (rad - start) * i / 6, b = start + (rad - start) * (i + 1) / 6;
-            ripplesBand(renderer, cx, cy, a, b, yratio, color, (float)(((a + b) / 2 / rad) * fade), segments);
+            NativeRipple_drawBand(renderer, cx, cy, a, b, yratio, color, (float)(((a + b) / 2 / rad) * fade), segments);
         }
     } else {
-        ripplesBand(renderer, cx, cy, inner, rad, yratio, color, (float)fade, segments);
+        NativeRipple_drawBand(renderer, cx, cy, inner, rad, yratio, color, (float)fade, segments);
     }
 }
 

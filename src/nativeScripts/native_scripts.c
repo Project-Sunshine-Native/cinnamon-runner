@@ -193,6 +193,11 @@ void NativeChapter3RegularBulletStep_register(VMContext* ctx);
 void NativeChapter3BulletInit_register(VMContext* ctx);
 void NativeChapter3SelectionMatrix_register(VMContext* ctx);
 
+void NativeChapter4Texturescroller_register(VMContext* ctx);
+void NativeChapter4FancyRipples_register(VMContext* ctx);
+void NativeChapter4RotatingTower_register(VMContext* ctx);
+void NativeChapter4RotatingBullet_register(VMContext* ctx);
+
 // dr ch5 natives 
 void NativeChapter5ToweryParticle_register(VMContext* ctx);
 void NativeChapter5ParallaxCliffs_register(VMContext* ctx);
@@ -409,6 +414,13 @@ static void registerDeltaruneChapter3(VMContext* ctx) {
     NativeChapter3SelectionMatrix_register(ctx);
 }
 
+static void registerDeltaruneChapter4(VMContext* ctx) {
+    NativeChapter4Texturescroller_register(ctx);
+    NativeChapter4FancyRipples_register(ctx);
+    NativeChapter4RotatingTower_register(ctx);
+    NativeChapter4RotatingBullet_register(ctx);
+}
+
 static void registerDeltaruneChapter5(VMContext* ctx) {
         NativeChapter5ToweryParticle_register(ctx);
         NativeChapter5ParallaxCliffs_register(ctx);
@@ -447,6 +459,8 @@ void NativeScripts_registerAll(VMContext* ctx) {
         registerDeltaruneChapter2(ctx);
     } else if (strcmp(title, "DELTARUNE Chapter 3") == 0) {
         registerDeltaruneChapter3(ctx);
+    } else if (strcmp(title, "DELTARUNE Chapter 4") == 0) {
+        registerDeltaruneChapter4(ctx);
     } else if (strcmp(title, "DELTARUNE Chapter 5") == 0) {
         registerDeltaruneChapter5(ctx);
     }

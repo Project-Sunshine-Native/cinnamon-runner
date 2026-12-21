@@ -5890,6 +5890,31 @@ static void C3D_drawSurface(Renderer* base, int32_t surfaceID, int32_t srcLeft,
         rgba, rgba, rgba, rgba);
 }
 
+static bool C3D_getTiledClipRect(const N3DSRenderer* renderer, float clip[4]) {
+    if (renderer->screenTransformActive) return false;
+    if (renderer->viewCullActive) {
+        if (fabsf(renderer->currentViewAngle) > 0.0001f) return false;
+        clip[0] = (float)renderer->currentViewX;
+        clip[1] = (float)renderer->currentViewY;
+        clip[2] = clip[0] + (float)renderer->currentViewW;
+        clip[3] = clip[1] + (float)renderer->currentViewH;
+        return true;
+    }
+    if (!C3D_surfaceIdIsLive(renderer, renderer->currentTargetSurfaceId)) return false;
+    const N3DSSurface* surface = &renderer->surfaces[renderer->currentTargetSurfaceId];
+    float width = (float)C3D_surfaceLogicalWidth(surface);
+    float height = (float)C3D_surfaceLogicalHeight(surface);
+    C3D_Mtx projection;
+    Mtx_Ortho(&projection, 0.0f, width, height, 0.0f, 0.0f, 1.0f, true);
+    if (memcmp(&renderer->drawContext.projection, &projection, sizeof(projection)) != 0)
+        return false;
+    clip[0] = 0.0f;
+    clip[1] = 0.0f;
+    clip[2] = width;
+    clip[3] = height;
+    return true;
+}
+
 static void C3D_drawSurfaceTiled(Renderer* base, int32_t surfaceID, float x, float y,
     float xscale, float yscale, float roomW, float roomH, uint32_t color, float alpha) {
     assert(base != NULL);
@@ -5913,12 +5938,12 @@ static void C3D_drawSurfaceTiled(Renderer* base, int32_t surfaceID, float x, flo
     float endX = roomW;
     float endY = roomH;
 
-    if (renderer->viewCullActive && !renderer->screenTransformActive &&
-        fabsf(renderer->currentViewAngle) <= 0.0001f) {
-        float clipLeft = (float)renderer->currentViewX;
-        float clipTop = (float)renderer->currentViewY;
-        float clipRight = clipLeft + (float)renderer->currentViewW;
-        float clipBottom = clipTop + (float)renderer->currentViewH;
+    float clip[4];
+    if (C3D_getTiledClipRect(renderer, clip)) {
+        float clipLeft = clip[0];
+        float clipTop = clip[1];
+        float clipRight = clip[2];
+        float clipBottom = clip[3];
 
         float firstVisibleX = clipLeft - stepX;
         if (firstVisibleX > startX) {
@@ -6227,12 +6252,12 @@ static void C3D_drawTiled(Renderer* base, int32_t tpagIndex, float originX, floa
     if (tileY && startY > 0.0f) startY -= stepY;
     float endX = tileX ? roomW : startX + stepX;
     float endY = tileY ? roomH : startY + stepY;
-    if (renderer->viewCullActive && !renderer->screenTransformActive &&
-        fabsf(renderer->currentViewAngle) <= 0.0001f) {
-        float clipLeft = (float)renderer->currentViewX;
-        float clipTop = (float)renderer->currentViewY;
-        float clipRight = clipLeft + (float)renderer->currentViewW;
-        float clipBottom = clipTop + (float)renderer->currentViewH;
+    float clip[4];
+    if (C3D_getTiledClipRect(renderer, clip)) {
+        float clipLeft = clip[0];
+        float clipTop = clip[1];
+        float clipRight = clip[2];
+        float clipBottom = clip[3];
         float spriteX1 = (float)tpag->targetX * xscale;
         float spriteX2 = (float)(tpag->targetX + tpag->targetWidth) * xscale;
         float spriteY1 = (float)tpag->targetY * yscale;
