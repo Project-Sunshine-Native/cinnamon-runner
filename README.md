@@ -23,6 +23,9 @@ To get good performance on hardware like the Old 3DS, Cinnamon implements native
 - **UNDERTALE**
 - **DELTARUNE Chapter 1**
 - **DELTARUNE Chapter 2**
+- **DELTARUNE Chapter 3**
+- **DELTARUNE Chapter 4**
+- **DELTARUNE Chapter 5**
 
 > [!NOTE]
 > **Other Games & Performance:** Cinnamon can run more than just the three titles listed above, though games without native scripts run through the interpreter and may experience lower performance. Because Cinnamon is still a work in progress, games with heavy particle effects, complex visuals, or frequent surface usage may stutter or have quirks not present in the official GameMaker runner! More native scripts are still being put in for more games so they run better!
