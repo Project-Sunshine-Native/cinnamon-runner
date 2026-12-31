@@ -22,6 +22,7 @@
 #define N3DS_TOP_HEIGHT 240
 #define N3DS_BOTTOM_WIDTH 320
 #define N3DS_BOTTOM_HEIGHT 240
+#define N3DS_STEREO_MAX_SHIFT_FRACTION (4.0f / N3DS_TOP_WIDTH)
 #define N3DS_MAX_TEXTURE_SIZE 1024
 #define N3DS_MAX_RENDER_TARGET_HEIGHT 1016
 #define N3DS_MAX_APPLICATION_SURFACE_WIDTH 640
@@ -408,7 +409,11 @@ typedef struct {
     uint32_t atlasTextureCacheBytes;
     char startupError[192];
     C3D_RenderTarget* topTarget;
+    C3D_RenderTarget* rightTarget;
     C3D_RenderTarget* bottomTarget;
+    int32_t stereoAppSurfaceId;
+    float stereoStrength;
+    float stereoDepth;
     bool bottomScreenUsedThisFrame;
     int32_t currentTargetSurfaceId;
     bool currentHostTargetIsBottomScreen;
@@ -558,6 +563,8 @@ static void C3D_markSurfaceReady(N3DSRenderer* renderer, int32_t surfaceID) {
         !renderer->surfaces[surfaceID].used)
         return;
     C3D_TexFlush(&renderer->surfaces[surfaceID].tex);
+    if (surfaceID == renderer->applicationSurfaceId && renderer->stereoAppSurfaceId >= 0)
+        C3D_TexFlush(&renderer->surfaces[renderer->stereoAppSurfaceId].tex);
     renderer->surfaces[surfaceID].samplingReady = true;
 }
 
@@ -1277,6 +1284,10 @@ static bool C3D_quadVisible(const N3DSRenderer* renderer, float x1, float y1,
         clipBottom = t;
     }
     if (clipRight <= clipLeft || clipBottom <= clipTop) return true;
+    float stereoMargin = (clipRight - clipLeft) * renderer->stereoStrength *
+        N3DS_STEREO_MAX_SHIFT_FRACTION;
+    clipLeft -= stereoMargin;
+    clipRight += stereoMargin;
     return maxX > clipLeft && minX < clipRight && maxY > clipTop && minY < clipBottom;
 }
 
@@ -1304,6 +1315,10 @@ static bool C3D_axisRectVisible(
         clipBottom = t;
     }
     if (clipRight <= clipLeft || clipBottom <= clipTop) return true;
+    float stereoMargin = (clipRight - clipLeft) * renderer->stereoStrength *
+        N3DS_STEREO_MAX_SHIFT_FRACTION;
+    clipLeft -= stereoMargin;
+    clipRight += stereoMargin;
     return maxX > clipLeft && minX < clipRight && maxY > clipTop && minY < clipBottom;
 }
 
@@ -1321,9 +1336,11 @@ bool C3D_getTileCullRect(const Renderer* base, float rect[4]) {
             renderer->currentLogicalPortH <= 0) return false;
 
         // Invert only XY: a valid 2D camera may have a singular Z component.
+        double margin = 1.0 + renderer->currentLogicalPortW * renderer->stereoStrength *
+            N3DS_STEREO_MAX_SHIFT_FRACTION;
         for (int i = 0; i < 4; ++i) {
             double x = (double)renderer->currentLogicalPortX +
-                ((i & 1) ? (double)renderer->currentLogicalPortW + 1.0 : -1.0) - m->m[12];
+                ((i & 1) ? (double)renderer->currentLogicalPortW + margin : -margin) - m->m[12];
             double y = (double)renderer->currentLogicalPortY +
                 ((i & 2) ? (double)renderer->currentLogicalPortH + 1.0 : -1.0) - m->m[13];
             float worldX = (float)((d * x - b * y) / determinant);
@@ -1348,6 +1365,10 @@ bool C3D_getTileCullRect(const Renderer* base, float rect[4]) {
     rect[1] = (float)renderer->currentViewY;
     rect[2] = rect[0] + (float)renderer->currentViewW;
     rect[3] = rect[1] + (float)renderer->currentViewH;
+    float margin = renderer->currentViewW * renderer->stereoStrength *
+        N3DS_STEREO_MAX_SHIFT_FRACTION;
+    rect[0] -= margin;
+    rect[2] += margin;
     return true;
 }
 
@@ -1571,12 +1592,15 @@ static bool C3D_suspendDrawFrame(N3DSRenderer* renderer) {
     if (!renderer->drawContext.frameActive) return false;
     n3ds_c3dAcquireFrame(&renderer->drawContext);
     bool topUsed = renderer->topTarget != NULL && renderer->topTarget->used;
+    bool rightUsed = renderer->rightTarget != NULL && renderer->rightTarget->used;
     bool bottomUsed = renderer->bottomTarget != NULL && renderer->bottomTarget->used;
     n3ds_c3dFlush(&renderer->drawContext);
     if (renderer->topTarget != NULL) renderer->topTarget->used = false;
+    if (renderer->rightTarget != NULL) renderer->rightTarget->used = false;
     if (renderer->bottomTarget != NULL) renderer->bottomTarget->used = false;
     n3ds_c3dEndFrame(&renderer->drawContext);
     if (renderer->topTarget != NULL) renderer->topTarget->used = topUsed;
+    if (renderer->rightTarget != NULL) renderer->rightTarget->used = rightUsed;
     if (renderer->bottomTarget != NULL) renderer->bottomTarget->used = bottomUsed;
     return true;
 }
@@ -3818,13 +3842,16 @@ bool C3D_drawSpriteSparsePart(Renderer* base, int32_t tpagIndex, float width,
     C3D_mapInitPart(&mapper, width, height, x, y, 1, 1, 0, 0, 0);
     uint32_t rgba = C3D_makeColor(color, alpha);
     float bottom = fminf(height, rows->visibleBottom);
+    float stereoMargin = renderer->currentViewW * renderer->stereoStrength *
+        N3DS_STEREO_MAX_SHIFT_FRACTION;
     for (int32_t strip = rows->visibleTop / 8; strip * 8 < bottom; ++strip) {
         float left = rows->stripLeft[strip];
         float right = fminf(width, rows->stripRight[strip]);
         float top = fmaxf(strip * 8, rows->visibleTop);
         float end = fminf(strip * 8 + 8, bottom);
         if (left >= right) continue;
-        if (view != NULL && (x + right < view[0] - 2 || x + left > view[2] + 2 ||
+        if (view != NULL && (x + right < view[0] - 2 - stereoMargin ||
+            x + left > view[2] + 2 + stereoMargin ||
             y + end < view[1] - 2 || y + top > view[3] + 2))
             continue;
         C3D_drawAtlas(renderer, tpagIndex,
@@ -4262,9 +4289,10 @@ static bool C3D_clipLine(
     float top = 0.0f;
     float right = 0.0f;
     float bottom = 0.0f;
-    return !C3D_getLineClipRect(renderer, &left, &top, &right, &bottom) ||
-        C3D_clipLineToRect(
-            &start->x, &start->y, &end->x, &end->y, left, top, right, bottom);
+    if (!C3D_getLineClipRect(renderer, &left, &top, &right, &bottom)) return true;
+    float margin = (right - left) * renderer->stereoStrength * N3DS_STEREO_MAX_SHIFT_FRACTION;
+    return C3D_clipLineToRect(
+        &start->x, &start->y, &end->x, &end->y, left - margin, top, right + margin, bottom);
 }
 
 static bool C3D_makeLineQuad(
@@ -4388,6 +4416,7 @@ void C3D_drawLineSegments(Renderer* base, const float (*segments)[4], uint32_t c
     width = fmaxf(width, minimumWidth);
     uint32_t rgba = C3D_makeColor(color, alpha);
     float margin = width * 2.0f + 2.0f;
+    margin += renderer->currentViewW * renderer->stereoStrength * N3DS_STEREO_MAX_SHIFT_FRACTION;
     for (uint32_t i = 0; i < count; ++i) {
         float x1 = segments[i][0], y1 = segments[i][1];
         float x2 = segments[i][2], y2 = segments[i][3];
@@ -5117,6 +5146,7 @@ static bool C3D_pageOutLruSurface(N3DSRenderer* renderer, int32_t keepID) {
         int32_t surfaceID = (int32_t)i;
         if (surfaceID == keepID || surfaceID == renderer->currentTargetSurfaceId ||
             surfaceID == renderer->applicationSurfaceId || surfaceID == renderer->bottomSurfaceId ||
+            surfaceID == renderer->stereoAppSurfaceId ||
             !surface->used || surface->pendingFree || !surface->wantsTarget || surface->pagedOut ||
             surface->target == NULL || surface->lastTargetUse >= oldest)
             continue;
@@ -5498,6 +5528,8 @@ static bool C3D_finishSurfaceUpload(N3DSRenderer* renderer, int32_t surfaceID) {
     if (surface->samplingReady) return true;
     C3D_safeFrameSplit(renderer);
     C3D_TexFlush(&surface->tex);
+    if (surfaceID == renderer->applicationSurfaceId && renderer->stereoAppSurfaceId >= 0)
+        C3D_TexFlush(&renderer->surfaces[renderer->stereoAppSurfaceId].tex);
     surface->samplingReady = true;
     return true;
 }
@@ -5898,6 +5930,10 @@ static bool C3D_getTiledClipRect(const N3DSRenderer* renderer, float clip[4]) {
         clip[1] = (float)renderer->currentViewY;
         clip[2] = clip[0] + (float)renderer->currentViewW;
         clip[3] = clip[1] + (float)renderer->currentViewH;
+        float margin = renderer->currentViewW * renderer->stereoStrength *
+            N3DS_STEREO_MAX_SHIFT_FRACTION;
+        clip[0] -= margin;
+        clip[2] += margin;
         return true;
     }
     if (!C3D_surfaceIdIsLive(renderer, renderer->currentTargetSurfaceId)) return false;
@@ -5908,9 +5944,10 @@ static bool C3D_getTiledClipRect(const N3DSRenderer* renderer, float clip[4]) {
     Mtx_Ortho(&projection, 0.0f, width, height, 0.0f, 0.0f, 1.0f, true);
     if (memcmp(&renderer->drawContext.projection, &projection, sizeof(projection)) != 0)
         return false;
-    clip[0] = 0.0f;
+    float margin = width * renderer->stereoStrength * N3DS_STEREO_MAX_SHIFT_FRACTION;
+    clip[0] = -margin;
     clip[1] = 0.0f;
-    clip[2] = width;
+    clip[2] = width + margin;
     clip[3] = height;
     return true;
 }
@@ -6972,6 +7009,11 @@ static void C3D_clearActive(Renderer* base, uint32_t color, float alpha) {
             color, alpha, renderer->surfaces[renderer->currentTargetSurfaceId].texFormat);
         C3D_RenderTargetClear(
             renderer->surfaces[renderer->currentTargetSurfaceId].target, C3D_CLEAR_ALL, rgba, 0);
+        if (renderer->stereoStrength > 0.0f &&
+            renderer->currentTargetSurfaceId == renderer->applicationSurfaceId &&
+            renderer->stereoAppSurfaceId >= 0)
+            C3D_RenderTargetClear(renderer->surfaces[renderer->stereoAppSurfaceId].target,
+                C3D_CLEAR_ALL, rgba, 0);
     } else {
         uint32_t rgba = C3D_makeClearColor(color, alpha);
         C3D_RenderTargetClear(
@@ -6979,7 +7021,115 @@ static void C3D_clearActive(Renderer* base, uint32_t color, float alpha) {
                 ? renderer->bottomTarget
                 : renderer->topTarget,
             C3D_CLEAR_ALL, rgba, 0);
+        if (renderer->stereoStrength > 0.0f && !renderer->currentHostTargetIsBottomScreen) {
+            C3D_RenderTargetClear(renderer->rightTarget, C3D_CLEAR_ALL, rgba, 0);
+            renderer->rightTarget->used = true;
+        }
     }
+}
+
+float C3D_setStereoDepth(Renderer* base, float depth) {
+    N3DSRenderer* renderer = (N3DSRenderer*)base;
+    float previous = renderer->stereoDepth;
+    if (previous != depth) {
+        if (renderer->stereoStrength > 0.0f) n3ds_c3dFlush(&renderer->drawContext);
+        renderer->stereoDepth = depth;
+    }
+    return previous;
+}
+
+static bool C3D_selectStereoEye(void* user, int eye, C3D_Mtx* projection, C3D_Tex** texture) {
+    N3DSRenderer* renderer = (N3DSRenderer*)user;
+    C3D_RenderTarget* left;
+    C3D_RenderTarget* right = NULL;
+    bool host = renderer->currentTargetSurfaceId == RENDER_TARGET_HOST_FRAMEBUFFER;
+    if (host) {
+        left = renderer->currentHostTargetIsBottomScreen
+            ? renderer->bottomTarget : renderer->topTarget;
+        if (!renderer->currentHostTargetIsBottomScreen) right = renderer->rightTarget;
+    } else if (C3D_surfaceIdIsLive(renderer, renderer->currentTargetSurfaceId)) {
+        left = renderer->surfaces[renderer->currentTargetSurfaceId].target;
+        if (renderer->currentTargetSurfaceId == renderer->applicationSurfaceId &&
+            renderer->stereoAppSurfaceId >= 0)
+            right = renderer->surfaces[renderer->stereoAppSurfaceId].target;
+    } else {
+        return eye == 0;
+    }
+    if (right == NULL) return eye == 0;
+
+    C3D_FrameDrawOn(eye == 1 ? right : left);
+    const N3DSViewportCache* viewport = &renderer->viewportCache;
+    C3D_SetViewport(viewport->x, viewport->y, viewport->width, viewport->height);
+    C3D_SetScissor(GPU_SCISSOR_NORMAL, viewport->x, viewport->y,
+        viewport->x + viewport->width, viewport->y + viewport->height);
+    if (eye < 0) return true;
+
+    if (eye == 1 && renderer->stereoAppSurfaceId >= 0 &&
+        C3D_surfaceIdIsLive(renderer, renderer->applicationSurfaceId) &&
+        *texture == &renderer->surfaces[renderer->applicationSurfaceId].tex) {
+        C3D_Tex* rightTexture = &renderer->surfaces[renderer->stereoAppSurfaceId].tex;
+        C3D_setTextureFiltering(rightTexture, renderer->drawContext.batchTexFilter);
+        *texture = rightTexture;
+    }
+
+    // Keeps disparity within reasonable limits, even with weird GM depth values, without messing with draw order
+    float depth = renderer->base.runner != NULL && renderer->base.runner->inGuiPass
+        ? 0.0f : renderer->stereoDepth;
+    float shift = 2.0f * N3DS_STEREO_MAX_SHIFT_FRACTION * renderer->stereoStrength *
+        depth / (fabsf(depth) + 1000.0f) * (eye == 0 ? -1.0f : 1.0f);
+    int row = host ? 1 : 0;
+    if (host) shift = -shift; // The top frame buffer is rotated compared to the surface textures
+    projection->r[row].x += shift * projection->r[3].x;
+    projection->r[row].y += shift * projection->r[3].y;
+    projection->r[row].z += shift * projection->r[3].z;
+    projection->r[row].w += shift * projection->r[3].w;
+    return true;
+}
+
+static void C3D_beginStereoFrame(N3DSRenderer* renderer) {
+    renderer->drawContext.selectStereoEye = NULL;
+    renderer->stereoStrength = renderer->gameOnBottom ? 0.0f : osGet3DSliderState();
+    renderer->stereoDepth = 0.0f;
+    if (renderer->stereoStrength > 0.0f && renderer->rightTarget == NULL) {
+        renderer->rightTarget = C3D_RenderTargetCreate(
+            N3DS_TOP_HEIGHT, N3DS_TOP_WIDTH, GPU_RB_RGBA8, -1);
+        if (renderer->rightTarget != NULL)
+            C3D_RenderTargetSetOutput(renderer->rightTarget, GFX_TOP, GFX_RIGHT, N3DS_TRANSFER_FLAGS);
+    }
+    if (renderer->rightTarget == NULL) renderer->stereoStrength = 0.0f;
+    int32_t appId = renderer->applicationSurfaceId;
+    if (renderer->stereoAppSurfaceId >= 0) {
+        const N3DSSurface* stereo = &renderer->surfaces[renderer->stereoAppSurfaceId];
+        bool matches = C3D_surfaceIdIsLive(renderer, appId) &&
+            stereo->width == renderer->surfaces[appId].width &&
+            stereo->height == renderer->surfaces[appId].height &&
+            stereo->texWidth == renderer->surfaces[appId].texWidth &&
+            stereo->texHeight == renderer->surfaces[appId].texHeight &&
+            stereo->texFormat == renderer->surfaces[appId].texFormat;
+        if (!matches || renderer->stereoStrength == 0.0f) {
+            C3D_destroySurfaceSlot(renderer, renderer->stereoAppSurfaceId);
+            renderer->stereoAppSurfaceId = -1;
+        }
+    }
+    if (renderer->stereoStrength > 0.0f && C3D_surfaceIdIsLive(renderer, appId) &&
+        renderer->stereoAppSurfaceId < 0) {
+        N3DSSurface surface = renderer->surfaces[appId];
+        renderer->stereoAppSurfaceId = C3D_createSurfaceStorageEx(&renderer->base,
+            surface.texWidth, surface.texHeight, surface.logicalWidth, surface.logicalHeight,
+            true, surface.texFormat, true, false);
+        if (renderer->stereoAppSurfaceId < 0) renderer->stereoStrength = 0.0f;
+    }
+    if (renderer->stereoAppSurfaceId >= 0) {
+        N3DSSurface* stereo = &renderer->surfaces[renderer->stereoAppSurfaceId];
+        const N3DSSurface* surface = &renderer->surfaces[appId];
+        stereo->width = surface->width;
+        stereo->height = surface->height;
+        stereo->logicalWidth = surface->logicalWidth;
+        stereo->logicalHeight = surface->logicalHeight;
+    }
+    bool enabled = renderer->stereoStrength > 0.0f;
+    if (gfxIs3D() != enabled) gfxSet3D(enabled);
+    if (enabled) renderer->drawContext.selectStereoEye = C3D_selectStereoEye;
 }
 
 static bool C3D_isPremultiplyAlphaShader(const Shader* shader) {
@@ -7094,8 +7244,10 @@ static void C3D_destroy(Renderer* base) {
     C3D_destroyAtlas(renderer);
     C3D_destroyRoomManifest(renderer);
     if (renderer->topTarget != NULL) C3D_RenderTargetDelete(renderer->topTarget);
+    if (renderer->rightTarget != NULL) C3D_RenderTargetDelete(renderer->rightTarget);
     if (renderer->bottomTarget != NULL) C3D_RenderTargetDelete(renderer->bottomTarget);
     if (renderer->drawContextReady) n3ds_c3dDestroy(&renderer->drawContext);
+    gfxSet3D(false);
     free(renderer);
 }
 
@@ -7108,6 +7260,7 @@ static void C3D_beginFrame(Renderer* base, int32_t gameW, int32_t gameH,
     renderer->currentTargetSurfaceId = INT32_MIN;
     renderer->currentHostTargetIsBottomScreen = false;
     C3D_invalidateViewportCache(renderer);
+    C3D_beginStereoFrame(renderer);
     renderer->frameGameW = gameW;
     renderer->frameGameH = gameH;
     renderer->bottomScreenUsedThisFrame = false;
@@ -7600,6 +7753,7 @@ Renderer* C3D_create(const N3DSRunnerSettings* settings) {
     };
     renderer->currentTargetSurfaceId = INT32_MIN;
     renderer->applicationSurfaceId = -1;
+    renderer->stereoAppSurfaceId = -1;
     renderer->bottomSurfaceId = -1;
     renderer->hostCaptureSurfaceId = -1;
     renderer->activeRoomIndex = -1;
@@ -7783,6 +7937,10 @@ void C3D_skipTopScreenPresent(Renderer* renderer) {
     n3ds_c3dFlush(&n3ds->drawContext);
     C3D_RenderTargetDetachOutput(n3ds->topTarget);
     n3ds->topTarget->used = false;
+    if (n3ds->rightTarget != NULL) {
+        C3D_RenderTargetDetachOutput(n3ds->rightTarget);
+        n3ds->rightTarget->used = false;
+    }
 }
 
 void C3D_restoreTopScreenOutput(Renderer* renderer) {
@@ -7791,6 +7949,8 @@ void C3D_restoreTopScreenOutput(Renderer* renderer) {
     if (n3ds->topTarget == NULL) return;
     C3D_RenderTargetSetOutput(n3ds->topTarget, n3ds->gameOnBottom ? GFX_BOTTOM : GFX_TOP,
         GFX_LEFT, N3DS_TRANSFER_FLAGS);
+    if (n3ds->rightTarget != NULL)
+        C3D_RenderTargetSetOutput(n3ds->rightTarget, GFX_TOP, GFX_RIGHT, N3DS_TRANSFER_FLAGS);
     if (n3ds->bottomTarget != NULL)
         C3D_RenderTargetSetOutput(n3ds->bottomTarget, n3ds->gameOnBottom ? GFX_TOP : GFX_BOTTOM,
             GFX_LEFT, N3DS_TRANSFER_FLAGS);

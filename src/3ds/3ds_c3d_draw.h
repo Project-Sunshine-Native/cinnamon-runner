@@ -117,6 +117,8 @@ typedef struct {
     void (*finishDraws)(void* user);
     void* finishDrawsUser;
     bool (*targetSize)(void* user, float* width, float* height);
+    // Eyes 0 and 1 are used for each draw, and -1 puts things back to normal
+    bool (*selectStereoEye)(void* user, int eye, C3D_Mtx* projection, C3D_Tex** texture);
     N3DSC3DFx fx;
     bool fxTevDirty;
 } N3DSC3DDrawContext;

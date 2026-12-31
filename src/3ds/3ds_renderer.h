@@ -8,6 +8,7 @@
 #include "3ds_settings.h"
 
 Renderer* C3D_create(const N3DSRunnerSettings* settings);
+float C3D_setStereoDepth(Renderer* renderer, float depth);
 bool C3D_drawTrueLavaWave(Renderer* renderer, int32_t tpagIndex, float srcLeft,
     float srcWidth, float xOffset, GMLReal baseY, const GMLReal waveX[20], float alpha);
 bool C3D_drawRoundEdge(Renderer* renderer, int32_t tpagIndex, GMLReal imageX,

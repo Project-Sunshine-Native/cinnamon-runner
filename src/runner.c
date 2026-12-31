@@ -431,6 +431,13 @@ static void Runner_executeResolvedEvent(Runner* runner, Instance* instance, Inst
 
     vm->actionRelativeFlag = false;
 
+#ifdef PLATFORM_3DS
+    bool stereoDraw = runner->renderer != nullptr && eventType == EVENT_DRAW &&
+        (eventSubtype == DRAW_NORMAL || eventSubtype == DRAW_BEGIN || eventSubtype == DRAW_END);
+    float previousStereoDepth = stereoDraw
+        ? C3D_setStereoDepth(runner->renderer, instance->depth) : 0.0f;
+#endif
+
 #ifdef ENABLE_VM_TRACING
     if (codeId >= 0 && shlen(vm->eventsToBeTraced) != -1) {
         const char* eventName = Runner_getEventName(eventType, eventSubtype);
@@ -461,6 +468,9 @@ static void Runner_executeResolvedEvent(Runner* runner, Instance* instance, Inst
     );
 
     vm->actionRelativeFlag = savedActionRelativeFlag;
+#ifdef PLATFORM_3DS
+    if (stereoDraw) C3D_setStereoDepth(runner->renderer, previousStereoDepth);
+#endif
 }
 
 void Runner_executeEventFromObject(Runner* runner, Instance* instance, Instance* other, int32_t startObjectIndex, int32_t eventType, int32_t eventSubtype) {
@@ -968,8 +978,15 @@ static void drawInstance(Runner* runner, Instance* inst, bool hideDefaultDraw) {
                 return;
 #endif
             Runner_executeResolvedEvent(runner, inst, nullptr, EVENT_DRAW, DRAW_NORMAL, codeId, ownerObjectIndex);
-        } else if (!hideDefaultDraw && runner->renderer != nullptr)
+        } else if (!hideDefaultDraw && runner->renderer != nullptr) {
+#ifdef PLATFORM_3DS
+            float previousDepth = C3D_setStereoDepth(runner->renderer, inst->depth);
+#endif
             Renderer_drawSelf(runner->renderer, inst);
+#ifdef PLATFORM_3DS
+            C3D_setStereoDepth(runner->renderer, previousDepth);
+#endif
+        }
     }
 }
 
@@ -1047,6 +1064,9 @@ void Runner_draw(Runner* runner) {
 
         Drawable* d = &runner->cachedDrawables[i++];
         lastProcessedDrawKey = drawableKey(d);
+#ifdef PLATFORM_3DS
+        if (runner->renderer != nullptr) C3D_setStereoDepth(runner->renderer, d->depth);
+#endif
 
         if (d->type == DRAWABLE_TILE) {
             if (runner->renderer != nullptr) {
@@ -1315,6 +1335,9 @@ void Runner_draw(Runner* runner) {
         }
     }
 
+#ifdef PLATFORM_3DS
+    if (runner->renderer != nullptr) C3D_setStereoDepth(runner->renderer, 0.0f);
+#endif
     fireDrawSubtype(runner, runner->cachedDrawables, drawableCount, DRAW_END);
 
     // Draw foreground backgrounds (in front of instances, behind GUI)

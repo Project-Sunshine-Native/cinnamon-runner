@@ -542,17 +542,40 @@ void n3ds_c3dPrepareDraw(N3DSC3DDrawContext* ctx) {
     }
 }
 
+static bool n3ds_c3dSelectEye(N3DSC3DDrawContext* ctx, int eye, int projectionLocation) {
+    if (ctx->selectStereoEye == NULL) return eye == 0;
+    C3D_Mtx projection = ctx->projection;
+    C3D_Tex* texture = ctx->currentTexture != NULL ? ctx->currentTexture : &ctx->whiteTex;
+    if (!ctx->selectStereoEye(ctx->finishDrawsUser, eye, &projection, &texture))
+        return false;
+    if (eye < 0) return true;
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, projectionLocation, &projection);
+    C3D_TexBind(0, texture);
+    if (ctx->fx.kind == N3DS_FX_CRT || ctx->fx.kind == N3DS_FX_MOTION_BLUR ||
+        ctx->fx.kind == N3DS_FX_RADIAL_BLUR) {
+        C3D_TexBind(1, texture);
+        C3D_TexBind(2, texture);
+    }
+    ctx->boundTexture = NULL;
+    ctx->projectionDirty = true;
+    return true;
+}
+
 void n3ds_c3dDrawRange(
     N3DSC3DDrawContext* ctx, uint32_t firstVertex, uint32_t vertexCount, bool indexedQuads) {
-    if (indexedQuads) {
-        uint32_t indexCount = vertexCount / 4u * 6u;
-        uint32_t firstIndex = firstVertex / 4u * 6u;
-        C3D_DrawElements(GPU_TRIANGLES, (int)indexCount, C3D_UNSIGNED_SHORT,
-            ctx->quadIndexBuffer + firstIndex);
-    } else {
-        C3D_DrawElements(GPU_TRIANGLES, (int)vertexCount, C3D_UNSIGNED_SHORT,
-            ctx->triangleIndexBuffer + firstVertex);
+    for (int eye = 0; eye < 2; ++eye) {
+        if (!n3ds_c3dSelectEye(ctx, eye, ctx->uLocProjection)) break;
+        if (indexedQuads) {
+            uint32_t indexCount = vertexCount / 4u * 6u;
+            uint32_t firstIndex = firstVertex / 4u * 6u;
+            C3D_DrawElements(GPU_TRIANGLES, (int)indexCount, C3D_UNSIGNED_SHORT,
+                ctx->quadIndexBuffer + firstIndex);
+        } else {
+            C3D_DrawElements(GPU_TRIANGLES, (int)vertexCount, C3D_UNSIGNED_SHORT,
+                ctx->triangleIndexBuffer + firstVertex);
+        }
     }
+    n3ds_c3dSelectEye(ctx, -1, ctx->uLocProjection);
 }
 
 void n3ds_c3dSetTexOffsets(N3DSC3DDrawContext* ctx, const float offsets[6]) {
@@ -604,7 +627,11 @@ bool n3ds_c3dRing(N3DSC3DDrawContext* ctx, float centerX, float centerY, const f
     C3D_FVUnifSet(GPU_VERTEX_SHADER, ctx->uLocRingColor, (float)(color & 0xFFu) / 255.0f,
         (float)((color >> 8) & 0xFFu) / 255.0f, (float)((color >> 16) & 0xFFu) / 255.0f,
         (float)((color >> 24) & 0xFFu) / 255.0f);
-    C3D_DrawArrays(GPU_TRIANGLE_STRIP, 0, ctx->ringVertexCount);
+    for (int eye = 0; eye < 2; ++eye) {
+        if (!n3ds_c3dSelectEye(ctx, eye, ctx->uLocRingProjection)) break;
+        C3D_DrawArrays(GPU_TRIANGLE_STRIP, 0, ctx->ringVertexCount);
+    }
+    n3ds_c3dSelectEye(ctx, -1, ctx->uLocRingProjection);
     ctx->stateDirty = true;
     ctx->bufferDirty = true;
     ctx->projectionDirty = true;
