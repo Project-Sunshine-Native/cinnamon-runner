@@ -1687,10 +1687,10 @@ static void n3ds_menuDrawSettings(N3DSMenu* menu, N3DSLoadingScreen* screen,
         n3ds_menuSetFontFiltering(menu, false);
     }
 }
-
+// todo: make this update automatically via a github action because i KEEP FUCKING forgetting
 static void n3ds_menuDrawCredits(N3DSMenu* menu, N3DSLoadingScreen* screen) {
     static const char* credits[] = {
-        "Cinnamon Launcher v1.09",
+        "Cinnamon Launcher v2.00",
         "by Project Sunshine/grayforz24682, casrielasriel, misdaze",
     };
     uint32_t color = menu->uiStyle == N3DS_LAUNCHER_DEVICE
