@@ -103,9 +103,7 @@ static void n3ds_loadDrawCenteredText(
         0.25f, scale, scale, color);
 }
 
-static void n3ds_loadDraw(N3DSLoadingScreen* screen) {
-    if (screen == NULL) return;
-
+static void n3ds_loadDrawContents(N3DSLoadingScreen* screen) {
     float progress = 0.0f;
     if (screen->totalChunks > 0) {
         progress = (float)screen->chunkIndex / (float)screen->totalChunks;
@@ -113,39 +111,39 @@ static void n3ds_loadDraw(N3DSLoadingScreen* screen) {
         if (progress > 1.0f) progress = 1.0f;
     }
 
-    if (screen->target != NULL) {
-        const float barX = 50.0f;
-        const float barY = 150.0f;
-        const float barW = 300.0f;
-        const float barH = 18.0f;
-        const float fillW = barW * progress;
+    const float barX = 50.0f;
+    const float barY = 150.0f;
+    const float barW = 300.0f;
+    const float barH = 18.0f;
+    const float fillW = barW * progress;
 
-        char percentText[8];
-        snprintf(percentText, sizeof(percentText), "%d%%", (int)(progress * 100.0f));
+    char percentText[8];
+    snprintf(percentText, sizeof(percentText), "%d%%", (int)(progress * 100.0f));
 
-        if (!n3ds_loadBeginFrame(screen)) return;
-        C2D_DrawRectSolid(barX, barY, 0.75f, barW, barH, C2D_Color32(64, 64, 64, 255));
-        if (fillW > 0.0f)
-            C2D_DrawRectSolid(
-                barX, barY, 0.5f, fillW, barH, C2D_Color32(255, 204, 0, 255));
+    C2D_DrawRectSolid(barX, barY, 0.75f, barW, barH, C2D_Color32(64, 64, 64, 255));
+    if (fillW > 0.0f)
+        C2D_DrawRectSolid(
+            barX, barY, 0.5f, fillW, barH, C2D_Color32(255, 204, 0, 255));
 
-        C2D_TextBufClear(screen->textBuffer);
+    C2D_TextBufClear(screen->textBuffer);
+    n3ds_loadDrawCenteredText(
+        screen, "Cinnamon", 57.0f, 0.9f, C2D_Color32(82, 165, 232, 255));
+    if (screen->gameName[0] != '\0') {
         n3ds_loadDrawCenteredText(
-            screen, "Cinnamon", 57.0f, 0.9f, C2D_Color32(82, 165, 232, 255));
-        if (screen->gameName[0] != '\0') {
-            n3ds_loadDrawCenteredText(
-                screen, screen->gameName, 90.0f, 0.55f, C2D_Color32(170, 170, 170, 255));
-        }
-        n3ds_loadDrawCenteredText(
-            screen, screen->statusLine, 118.0f, 0.55f, C2D_Color32(170, 170, 170, 255));
-        n3ds_loadDrawCenteredText(
-            screen, percentText, barY + 2.0f, 0.45f, C2D_Color32(255, 255, 255, 255));
-
-        C2D_Flush();
-        C3D_FrameEnd(0);
-        gspWaitForVBlank();
-        return;
+            screen, screen->gameName, 90.0f, 0.55f, C2D_Color32(170, 170, 170, 255));
     }
+    n3ds_loadDrawCenteredText(
+        screen, screen->statusLine, 118.0f, 0.55f, C2D_Color32(170, 170, 170, 255));
+    n3ds_loadDrawCenteredText(
+        screen, percentText, barY + 2.0f, 0.45f, C2D_Color32(255, 255, 255, 255));
+}
+
+static void n3ds_loadDraw(N3DSLoadingScreen* screen) {
+    if (!n3ds_loadBeginFrame(screen)) return;
+    n3ds_loadDrawContents(screen);
+    C2D_Flush();
+    C3D_FrameEnd(0);
+    gspWaitForVBlank();
 }
 
 void n3ds_loadSetGameName(N3DSLoadingScreen* screen, const char* gameName) {
@@ -169,6 +167,65 @@ void n3ds_loadWaitForStart(N3DSLoadingScreen* screen, const char* statusLine) {
         hidScanInput();
         if (hidKeysDown() & KEY_START) break;
         gspWaitForVBlank();
+    }
+}
+
+static void n3ds_loadDrawPlainText(N3DSLoadingScreen* screen, const char* text,
+    float y, float scale, float maxWidth) {
+    C2D_Text parsed = {0};
+    if (C2D_TextParse(&parsed, screen->textBuffer, text) == NULL) return;
+    float width = 0;
+    C2D_TextGetDimensions(&parsed, scale, scale, &width, NULL);
+    float scaleX = width > maxWidth ? scale * maxWidth / width : scale;
+    C2D_DrawText(&parsed, C2D_WithColor, 16, y, 0.25f, scaleX, scale,
+        C2D_Color32(255, 255, 255, 255));
+}
+
+void n3ds_loadAssetError(N3DSLoadingScreen* screen, const char* asset) {
+    snprintf(screen->statusLine, sizeof(screen->statusLine),
+        "%s not found. preprocess your assets", asset);
+    screen->chunkIndex = 1;
+    screen->totalChunks = 1;
+
+    C3D_RenderTarget* bottom = NULL;
+    if (screen->target != NULL) {
+        bottom = C3D_RenderTargetCreate(240, 320, GPU_RB_RGBA8, -1);
+        if (bottom != NULL)
+            C3D_RenderTargetSetOutput(bottom, GFX_BOTTOM, GFX_LEFT, N3DS_DISPLAY_TRANSFER_FLAGS);
+    }
+    if (n3ds_loadBeginFrame(screen)) {
+        n3ds_loadDrawContents(screen);
+        if (bottom != NULL) {
+            C2D_TargetClear(bottom, C2D_Color32(0, 0, 0, 255));
+            C2D_SceneBegin(bottom);
+            n3ds_loadDrawPlainText(screen, "To install a game for Cinnamon, visit",
+                16, 0.48f, 288);
+            n3ds_loadDrawPlainText(screen,
+                "https://project-sunshine-native.github.io/website/patcher.html",
+                36, 0.42f, 288);
+            n3ds_loadDrawPlainText(screen, "Click Other, then put a game folder in",
+                72, 0.48f, 288);
+            n3ds_loadDrawPlainText(screen, "containing your games data.win",
+                90, 0.48f, 288);
+            n3ds_loadDrawPlainText(screen, "Preprocess, then unzip the zip to the",
+                126, 0.48f, 288);
+            n3ds_loadDrawPlainText(screen, "root of your SD or move the 3ds folder",
+                144, 0.48f, 288);
+            n3ds_loadDrawPlainText(screen, "inside to your SD root.",
+                162, 0.48f, 288);
+        }
+        C2D_Flush();
+        C3D_FrameEnd(0);
+    }
+    hidScanInput();
+    while (aptMainLoop()) {
+        hidScanInput();
+        if (hidKeysDown() & KEY_START) break;
+        gspWaitForVBlank();
+    }
+    if (bottom != NULL) {
+        if (C3D_FrameBegin(C3D_FRAME_SYNCDRAW)) C3D_FrameEnd(0);
+        C3D_RenderTargetDelete(bottom);
     }
 }
 

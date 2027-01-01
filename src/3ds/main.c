@@ -161,10 +161,9 @@ static char* n3ds_chooseDataWinPath(bool citroReady, bool* cancelled) {
     snprintf(gN3DSDataWinStatusLine, sizeof(gN3DSDataWinStatusLine),
         "No game data found in /3ds/cinnamon/<game>/data.win");
     DIR* dir = opendir(root);
-    if (dir == NULL) return NULL;
 
     char** gamePaths = NULL;
-    while (true) {
+    while (dir != NULL) {
         struct dirent* entry = readdir(dir);
         if (entry == NULL) break;
         const char* name = entry->d_name;
@@ -185,22 +184,20 @@ static char* n3ds_chooseDataWinPath(bool citroReady, bool* cancelled) {
         arrput(gamePaths, safeStrdup(dataWinPath));
     }
 
-    closedir(dir);
-    int selected = 0;
-    if (arrlen(gamePaths) > 0) {
+    if (dir != NULL) closedir(dir);
+    if (arrlen(gamePaths) > 0)
         qsort(gamePaths, arrlen(gamePaths), sizeof(*gamePaths), n3ds_compareGamePaths);
-        N3DSLoadingScreen selector = {0};
-        n3ds_loadInit(&selector, citroReady);
-        if (selector.target == NULL) {
-            snprintf(gN3DSDataWinStatusLine, sizeof(gN3DSDataWinStatusLine),
-                "Unable to display game selector");
-            selected = -1;
-        } else {
-            selected = n3ds_loadSelectGame(&selector, gamePaths, (int)arrlen(gamePaths));
-            *cancelled = selected < 0;
-        }
-        n3ds_loadFree(&selector);
+    N3DSLoadingScreen selector = {0};
+    n3ds_loadInit(&selector, citroReady);
+    int selected = -1;
+    if (selector.target == NULL) {
+        snprintf(gN3DSDataWinStatusLine, sizeof(gN3DSDataWinStatusLine),
+            "Unable to display game selector");
+    } else {
+        selected = n3ds_loadSelectGame(&selector, gamePaths, (int)arrlen(gamePaths));
+        *cancelled = selected < 0;
     }
+    n3ds_loadFree(&selector);
     char* selectedPath = NULL;
     if (arrlen(gamePaths) > 0 && selected >= 0) {
         snprintf(gN3DSDataWinStatusLine, sizeof(gN3DSDataWinStatusLine),
@@ -540,8 +537,11 @@ static bool n3ds_sessionLoad(N3DSGameSession* session, const char* dataWinPath, 
     session->runner->osType = settings != NULL ? settings->osType : OS_WINDOWS;
     if (!C3D_isReady(session->renderer)) {
         const char* error = C3D_getStartupError(session->renderer);
-        n3ds_loadWaitForStart(
-            &loadingScreen, error != NULL ? error : "Renderer init failed. Press START.");
+        if (error != NULL && strstr(error, "Missing 3DS gfx/") != NULL)
+            n3ds_loadAssetError(&loadingScreen, "gfx");
+        else
+            n3ds_loadWaitForStart(
+                &loadingScreen, error != NULL ? error : "Renderer init failed. Press START.");
         n3ds_loadFree(&loadingScreen);
         n3ds_sessionDestroy(session);
         return false;

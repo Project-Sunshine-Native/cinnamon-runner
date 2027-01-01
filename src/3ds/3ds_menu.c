@@ -16,6 +16,8 @@
 #include <strings.h>
 
 #define N3DS_MENU_ROOT "romfs:/launcher/"
+#define N3DS_MENU_TUTORIAL_PATH "sdmc:/3ds/cinnamon/cinnamon-tut.txt"
+#define N3DS_MENU_TUTORIAL_MARKER "wow evil gaster tutorial"
 #define N3DS_MENU_TRANSFER_FLAGS \
     (GX_TRANSFER_FLIP_VERT(0) | GX_TRANSFER_OUT_TILED(0) | GX_TRANSFER_RAW_COPY(0) | \
         GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8) | \
@@ -137,7 +139,7 @@ static void n3ds_menuSortGames(N3DSMenu* menu, N3DSMenuGame* games, int count) {
             strcmp(games[i].path, menu->launcher.recentGames[recent]) != 0) ++recent;
         games[i].recentOrder = recent;
     }
-    qsort(games, (size_t)count, sizeof(*games), n3ds_menuCompareGames);
+    if (count > 1) qsort(games, (size_t)count, sizeof(*games), n3ds_menuCompareGames);
 }
 
 static uint32_t n3ds_menuReadU32(const uint8_t* bytes) {
@@ -203,12 +205,15 @@ static void n3ds_menuLoadGame(N3DSMenuGame* game, const char* path) {
     fclose(file);
 }
 
-static bool n3ds_menuLoadFont(N3DSMenu* menu) {
-    menu->font = C2D_SpriteSheetLoad(N3DS_MENU_ROOT "font.t3x");
+static bool n3ds_menuLoadFont(N3DSMenu* menu, const char* name) {
+    char path[96];
+    snprintf(path, sizeof(path), "%s%s.t3x", N3DS_MENU_ROOT, name);
+    menu->font = C2D_SpriteSheetLoad(path);
     if (menu->font == NULL) return false;
     C2D_Image image = C2D_SpriteSheetGetImage(menu->font, 0);
     C3D_TexSetFilter(image.tex, GPU_NEAREST, GPU_NEAREST);
-    FILE* file = fopen(N3DS_MENU_ROOT "font.csv", "r");
+    snprintf(path, sizeof(path), "%s%s.csv", N3DS_MENU_ROOT, name);
+    FILE* file = fopen(path, "r");
     if (file == NULL) return false;
     char line[256];
     fgets(line, sizeof(line), file);
@@ -395,6 +400,628 @@ static bool n3ds_menuPreload(void* context) {
     return true;
 }
 
+enum {
+    TUTORIAL_THERE,
+    TUTORIAL_CONNECTED,
+    TUTORIAL_EXCELLENT,
+    TUTORIAL_TRULY,
+    TUTORIAL_NOW,
+    TUTORIAL_MAY_BEGIN,
+    TUTORIAL_WELCOME,
+    TUTORIAL_SETTINGS,
+    TUTORIAL_STYLE,
+    TUTORIAL_INTERESTING,
+    TUTORIAL_ORDER,
+    TUTORIAL_REMEMBER,
+    TUTORIAL_SCALING,
+    TUTORIAL_FILTER,
+    TUTORIAL_RESOLUTION,
+    TUTORIAL_PATHS,
+    TUTORIAL_RECORDED,
+    TUTORIAL_CHANGE,
+    TUTORIAL_CLOSING_NOW,
+    TUTORIAL_BEGIN,
+};
+
+typedef struct {
+    const char* text;
+    int x, y;
+    float delay, hold;
+    const char* choices[4];
+    int choiceCount;
+    bool verticalChoices;
+} N3DSMenuTutorialPage;
+
+typedef struct {
+    int selected;
+    float x, y;
+} N3DSMenuTutorialChoice;
+
+static bool n3ds_menuGasterByeBye(void) {
+    FILE* file = fopen(N3DS_MENU_TUTORIAL_PATH, "r");
+    if (file == NULL) return false;
+    char marker[64];
+    bool complete = fgets(marker, sizeof(marker), file) != NULL &&
+        strstr(marker, N3DS_MENU_TUTORIAL_MARKER) != NULL;
+    fclose(file);
+    return complete;
+}
+
+static const char* n3ds_menuGasterDone(void) {
+    FILE* file = fopen(N3DS_MENU_TUTORIAL_PATH, "w");
+    if (file == NULL) return "Could not save cinnamon-tut.txt.";
+    bool written = fputs(N3DS_MENU_TUTORIAL_MARKER "\n", file) >= 0;
+    if (fclose(file) != 0) written = false;
+    if (!written) {
+        remove(N3DS_MENU_TUTORIAL_PATH);
+        return "Could not save cinnamon-tut.txt.";
+    }
+    return NULL;
+}
+
+static void n3ds_menuTutorialIMAGEDEPTHS(C2D_Image image, float time, float width) {
+    float frame = time * 30;
+    float centerX = width / 2;
+    int newest = (int)(frame / 40);
+    for (int layer = newest; layer > 0 && layer > newest - 7; --layer) {
+        float age = frame - layer * 40;
+        if (age <= 2 || age >= 250) continue;
+        float scale = 2 + age * 0.005f;
+        float alpha = 0.2f + sinf(age / 34) * 0.2f;
+        if (age < 20) alpha += -0.2f + age * 0.01f;
+        if (age > 200) alpha -= (age - 200) * 0.01f;
+        alpha = fmaxf(0, alpha);
+        C2D_ImageTint tint;
+        C2D_AlphaImageTint(&tint, alpha);
+        float left = centerX - image.subtex->width * scale;
+        float top = 120 - image.subtex->height * scale;
+        C2D_DrawImageAt(image, centerX, 120, 0.1f, &tint, scale, scale);
+        C2D_DrawImageAt(image, left, 120, 0.1f, &tint, -scale, scale);
+        C2D_DrawImageAt(image, left, top, 0.1f, &tint, -scale, -scale);
+        C2D_DrawImageAt(image, centerX, top, 0.1f, &tint, scale, -scale);
+    }
+    C2D_DrawRectSolid(0, 0, 0.1f, width, 240, C2D_Color32(0, 0, 0, 102));
+}
+
+static void n3ds_menuTutorialText(N3DSMenu* menu, const N3DSMenuTutorialPage* page,
+    size_t visible, float time, float alpha, bool plain) {
+    float x = 40 + page->x;
+    float y = page->y;
+
+    if (plain) {
+        int lineCount = 1;
+        for (size_t i = 0; page->text[i] != '\0'; ++i) {
+            if (page->text[i] == '\n') {
+                ++lineCount;
+            }
+        }
+        y = 110 - (lineCount - 1) * 10;
+    }
+
+    float pulse = sinf(time * 30 / 14);
+    for (size_t i = 0; i < visible; ++i) {
+        if (plain && (i == 0 || page->text[i - 1] == '\n')) {
+            float lineWidth = 0;
+            size_t lineEnd = i;
+            while (page->text[lineEnd] != '\0' && page->text[lineEnd] != '\n') {
+                unsigned char character = page->text[lineEnd];
+                lineWidth += menu->glyphs[character].advance;
+                ++lineEnd;
+            }
+            x = (400 - lineWidth) / 2;
+        }
+
+        unsigned char c = page->text[i];
+        if (c == '^') {
+            ++i;
+            continue;
+        }
+        if (c == '\n') {
+            x = 40 + page->x;
+            y += 20;
+            continue;
+        }
+        N3DSMenuGlyph* glyph = &menu->glyphs[c];
+        if (glyph->image.tex != NULL) {
+            int radius = plain ? 0 : 1;
+            for (int dy = -radius; dy <= radius; ++dy) {
+                for (int dx = -radius; dx <= radius; ++dx) {
+                    float glow = 1;
+                    if (dx != 0 && dy != 0) {
+                        glow = 0.08f + pulse * 0.04f;
+                    } else if (dx != 0 || dy != 0) {
+                        glow = 0.3f + pulse * 0.1f;
+                    }
+                    C2D_ImageTint tint;
+                    C2D_AlphaImageTint(&tint, alpha * glow);
+                    C2D_DrawImageAt(glyph->image, x + glyph->offset + dx,
+                        y + dy, 0.1f, &tint, 1, 1);
+                }
+            }
+        }
+        x += plain ? glyph->advance : 12;
+    }
+}
+
+static void n3ds_menuTutorialSoulSlice(C2D_Image image, float row, float height,
+    float x, float y, float scaleX, float scaleY) {
+    float start = fmaxf(0, row);
+    float end = fminf(image.subtex->height, row + height);
+    if (end <= start) return;
+    Tex3DS_SubTexture slice = *image.subtex;
+    float texel = (slice.bottom - slice.top) / slice.height;
+    slice.bottom = slice.top + end * texel;
+    slice.top += start * texel;
+    C2D_DrawParams params = {
+        .pos = {x, y + (start - row) * scaleY,
+            slice.width * scaleX, (end - start) * scaleY},
+        .depth = 0.1f,
+    };
+    C2D_DrawImage((C2D_Image){image.tex, &slice}, &params, NULL);
+}
+
+static void n3ds_menuTutorialSoul(C2D_Image image, float reveal, float bob) {
+    const float centerX = 200;
+    const float centerRow = image.subtex->height / 2.0f;
+    const float halfWidth = image.subtex->width / 2.0f;
+    const float rayLength = 400;
+    const float revealEnd = 10;
+    float y = 120 + bob;
+    float left = centerX - halfWidth;
+
+    if (reveal <= 0) {
+        float scale = fmaxf(0, 1 + reveal / revealEnd);
+        if (scale > 0) {
+            float rayLeft = centerX - halfWidth * scale;
+            float rayTop = y + centerRow - rayLength;
+            n3ds_menuTutorialSoulSlice(image, centerRow, 1,
+                rayLeft, rayTop, scale, rayLength * 2);
+        }
+    } else if (reveal < revealEnd) {
+        float firstRow = centerRow - reveal;
+        float lastRow = centerRow + reveal;
+        float revealedHeight = 1 + reveal * 2;
+        float upperRayTop = y + firstRow - rayLength;
+        float lowerRayTop = y + lastRow;
+
+        n3ds_menuTutorialSoulSlice(image, firstRow, revealedHeight,
+            left, y + firstRow, 1, 1);
+        n3ds_menuTutorialSoulSlice(image, firstRow - 1, 1,
+            left, upperRayTop, 1, rayLength);
+        n3ds_menuTutorialSoulSlice(image, lastRow, 1,
+            left, lowerRayTop, 1, rayLength);
+    } else {
+        C2D_DrawImageAt(image, left, y, 0.1f, NULL, 1, 1);
+    }
+}
+
+static const char* n3ds_menuTutorialChoose(N3DSMenu* menu, int page, int selected) {
+    static const int styles[] = {
+        N3DS_LAUNCHER_DELTARUNE, N3DS_LAUNCHER_DEVICE,
+        N3DS_LAUNCHER_STORY, N3DS_LAUNCHER_BASIC,
+    };
+    switch (page) {
+    case TUTORIAL_STYLE:
+        menu->launcher.uiStyle = styles[selected];
+        break;
+    case TUTORIAL_ORDER:
+        menu->launcher.sortRecent = selected;
+        break;
+    case TUTORIAL_REMEMBER:
+        menu->launcher.rememberSelection = selected == 0;
+        break;
+    case TUTORIAL_SCALING:
+        menu->defaults.scaling = selected;
+        break;
+    case TUTORIAL_FILTER:
+        menu->defaults.filteringOff = selected == 0;
+        break;
+    case TUTORIAL_RESOLUTION:
+        menu->defaults.halfResApplicationSurface = selected == 0;
+        break;
+    case TUTORIAL_PATHS:
+        menu->launcher.showPaths = selected == 0;
+        if (!n3ds_settingsSave(N3DS_SETTINGS_PATH, &menu->defaults, NULL, &menu->launcher))
+            return n3ds_settingsError();
+        break;
+    }
+    return NULL;
+}
+
+static void n3ds_menuTutorialChoices(N3DSMenu* menu, N3DSLoadingScreen* screen,
+    const N3DSMenuTutorialPage* page, int pageIndex, C2D_Image soul,
+    N3DSMenuTutorialChoice* choice, float age, float confirmedAge, float dt) {
+    float alpha = fminf(1, age * 3);
+    if (confirmedAge >= 0) {
+        alpha *= fmaxf(0, 1 - confirmedAge * 3);
+    }
+
+    float x[4];
+    float y[4];
+    float left = 0;
+    float top = 112;
+    float textHeight = menu->glyphs['A'].subtex.height;
+    if (page->verticalChoices) {
+        float width = 0;
+        for (int i = 0; i < page->choiceCount; ++i) {
+            float labelWidth = n3ds_menuTextWidth(menu, screen, page->choices[i], 1);
+            width = fmaxf(width, labelWidth);
+        }
+        float groupHeight = (page->choiceCount - 1) * 20 + textHeight;
+        left = floorf((320 - width) / 2);
+        top = (240 - groupHeight) / 2;
+    }
+
+    for (int i = 0; i < page->choiceCount; ++i) {
+        x[i] = left;
+        y[i] = top;
+        if (page->verticalChoices) {
+            y[i] += i * 20;
+        } else if (pageIndex == TUTORIAL_ORDER) {
+            x[i] = i == 0 ? 72 : 210;
+        } else {
+            x[i] = i == 0 ? 110 : 190;
+        }
+    }
+
+    float soulOffsetY = (soul.subtex->height - textHeight) / 2;
+    float targetX = x[choice->selected] - soul.subtex->width - 8;
+    float targetY = y[choice->selected] - soulOffsetY;
+    float step = 1 - powf(0.7f, dt * 30);
+    if (age == 0) {
+        choice->x = targetX;
+        choice->y = targetY;
+    }
+    if (fabsf(targetX - choice->x) <= 2) {
+        choice->x = targetX;
+    } else {
+        choice->x += (targetX - choice->x) * step;
+    }
+    if (fabsf(targetY - choice->y) <= 2) {
+        choice->y = targetY;
+    } else {
+        choice->y += (targetY - choice->y) * step;
+    }
+
+    C2D_ImageTint tint;
+    C2D_AlphaImageTint(&tint, alpha * 0.6f);
+    C2D_DrawImageAt(soul, choice->x, choice->y, 0.1f, &tint, 1, 1);
+    for (int i = 0; i < page->choiceCount; ++i) {
+        int blue = i == choice->selected ? 0 : 255;
+        uint32_t color = C2D_Color32(255, 255, blue, C2D_FloatToU8(alpha));
+        n3ds_menuDrawText(menu, screen, page->choices[i], x[i], y[i], 1, 220, color);
+    }
+}
+
+static bool n3ds_menuGASTERTutorial(N3DSMenu* menu, N3DSLoadingScreen* screen) {
+    enum {
+        TUTORIAL_DRONE,
+        TUTORIAL_MUSIC,
+        TUTORIAL_APPEARANCE,
+        TUTORIAL_SOUND_COUNT,
+    };
+    static const N3DSMenuTutorialPage pages[] = {
+        [TUTORIAL_THERE] = {
+            .text = "ARE YOU^6\nTHERE?",
+            .x = 110, .y = 80,
+            .delay = 8, .hold = 1.333f,
+        },
+        [TUTORIAL_CONNECTED] = {
+            .text = "ARE WE^6\nCONNECTED?",
+            .x = 110, .y = 80,
+            .delay = 1.333f, .hold = 2.666f,
+        },
+        [TUTORIAL_EXCELLENT] = {
+            .text = "EXCELLENT.",
+            .x = 110, .y = 50,
+            .delay = 3.666f, .hold = 1.333f,
+        },
+        [TUTORIAL_TRULY] = {
+            .text = "TRULY^4\nEXCELLENT.",
+            .x = 110, .y = 50,
+            .delay = 1.333f, .hold = 1.333f,
+        },
+        [TUTORIAL_NOW] = {
+            .text = "NOW.",
+            .x = 130, .y = 50,
+            .delay = 0.666f, .hold = 2,
+        },
+        [TUTORIAL_MAY_BEGIN] = {
+            .text = "WE MAY^5\nBEGIN.",
+            .x = 110, .y = 50,
+            .hold = 3,
+        },
+        [TUTORIAL_WELCOME] = {
+            .text = "WELCOME\nTO CINNAMON LAUNCHER.",
+            .x = 40, .y = 50,
+            .delay = 2.666f, .hold = 1.333f,
+        },
+        [TUTORIAL_SETTINGS] = {
+            .text = "FIRST, YOU MUST\nCHOOSE YOUR SETTINGS.",
+            .x = 40, .y = 50,
+            .hold = 1.333f,
+        },
+        [TUTORIAL_STYLE] = {
+            .text = "HOW SHOULD I\nPRESENT MYSELF?",
+            .x = 75, .y = 40,
+            .choices = {"The Great Door", "DEVICE", "STORY", "Basic"},
+            .choiceCount = 4,
+            .verticalChoices = true,
+        },
+        [TUTORIAL_INTERESTING] = {
+            .text = "INTERESTING.",
+            .x = 90, .y = 50,
+            .hold = 1.333f,
+        },
+        [TUTORIAL_ORDER] = {
+            .text = "AND HOW SHOULD\nYOUR GAMES BE ARRANGED?",
+            .x = 28, .y = 40,
+            .choices = {"ALPHABETICAL", "RECENT"},
+            .choiceCount = 2,
+        },
+        [TUTORIAL_REMEMBER] = {
+            .text = "SHOULD I REMEMBER\nWHERE YOU LEFT OFF?",
+            .x = 52, .y = 40,
+            .choices = {"YES", "NO"},
+            .choiceCount = 2,
+        },
+        [TUTORIAL_SCALING] = {
+            .text = "HOW SHOULD YOUR\nGAMES APPEAR?",
+            .x = 64, .y = 40,
+            .choices = {"ORIGINAL", "STRETCHED", "FULLSCREEN"},
+            .choiceCount = 3,
+            .verticalChoices = true,
+        },
+        [TUTORIAL_FILTER] = {
+            .text = "DO YOU PREFER\nSHARPNESS OR SOFTNESS?",
+            .x = 34, .y = 40,
+            .choices = {"SHARP PIXELS", "FILTERED"},
+            .choiceCount = 2,
+            .verticalChoices = true,
+        },
+        [TUTORIAL_RESOLUTION] = {
+            .text = "WHAT MATTERS\nMOST TO YOU?",
+            .x = 90, .y = 40,
+            .choices = {"PERFORMANCE", "IMAGE QUALITY"},
+            .choiceCount = 2,
+            .verticalChoices = true,
+        },
+        [TUTORIAL_PATHS] = {
+            .text = "SHOULD I REVEAL\nWHERE YOUR GAMES RESIDE?",
+            .x = 22, .y = 40,
+            .choices = {"YES", "NO"},
+            .choiceCount = 2,
+        },
+        [TUTORIAL_RECORDED] = {
+            .text = "YOUR CHOICES\nHAVE BEEN RECORDED.",
+            .x = 46, .y = 50,
+            .hold = 1.333f,
+        },
+        [TUTORIAL_CHANGE] = {
+            .text = "You may change them\nat any time.",
+            .x = 46, .y = 50,
+            .hold = 1.333f,
+        },
+        [TUTORIAL_CLOSING_NOW] = {
+            .text = "Now.",
+            .x = 130, .y = 50,
+            .delay = 0.666f, .hold = 2,
+        },
+        [TUTORIAL_BEGIN] = {
+            .text = "Let us begin.",
+            .x = 85, .y = 50,
+            .hold = 1.333f,
+        },
+    };
+    static const char* const audioFiles[] = {
+        [TUTORIAL_DRONE] = "tutorial_drone.ogg",
+        [TUTORIAL_MUSIC] = "tutorial_music.ogg",
+        [TUTORIAL_APPEARANCE] = "tutorial_appearance.wav",
+    };
+    // Keep the writer pauses and timing in line with the original 30 Hz DEVICE (or gaster call it what u want) sequence
+    static const int pauses[] = {0, 5, 10, 15, 20, 30, 40, 60, 90, 150};
+    C2D_SpriteSheet depth = C2D_SpriteSheetLoad(N3DS_MENU_ROOT "tutorial_depth.t3x");
+    C2D_SpriteSheet soul = C2D_SpriteSheetLoad(N3DS_MENU_ROOT "tutorial_soul.t3x");
+    int32_t sounds[TUTORIAL_SOUND_COUNT] = {-1, -1, -1};
+    bool completed = false;
+    if (depth == NULL || soul == NULL) {
+        n3ds_loadWaitForStart(screen, "Missing tutorial sprites. Press START.");
+        goto cleanup;
+    }
+    C2D_Image depthImage = C2D_SpriteSheetGetImage(depth, 0);
+    C2D_Image soulImage = C2D_SpriteSheetGetImage(soul, 0);
+    // Keep the duplicated depth-texture edge pixels outside the UV bounds to avoid seams
+    Tex3DS_SubTexture depthRegion = *depthImage.subtex;
+    float borderU = (depthRegion.right - depthRegion.left) / depthRegion.width;
+    float borderV = (depthRegion.bottom - depthRegion.top) / depthRegion.height;
+    depthRegion.left += borderU;
+    depthRegion.right -= borderU;
+    depthRegion.top += borderV;
+    depthRegion.bottom -= borderV;
+    depthRegion.width -= 2;
+    depthRegion.height -= 2;
+    depthImage.subtex = &depthRegion;
+    C3D_TexSetFilter(depthImage.tex, GPU_LINEAR, GPU_LINEAR);
+    C3D_TexSetWrap(depthImage.tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+    C3D_TexSetFilter(soulImage.tex, GPU_NEAREST, GPU_NEAREST);
+    for (int i = 0; i < TUTORIAL_SOUND_COUNT; ++i) {
+        sounds[i] = menu->audio->vtable->createStream(menu->audio, audioFiles[i]);
+        if (sounds[i] < 0) {
+            n3ds_loadWaitForStart(screen, "Missing tutorial audio. Press START.");
+            goto cleanup;
+        }
+        int volume = i == TUTORIAL_APPEARANCE
+            ? menu->launcher.soundVolume : menu->launcher.musicVolume;
+        menu->audio->vtable->setSoundGain(menu->audio, sounds[i], volume / 100.0f, 0);
+    }
+    int32_t drone = menu->audio->vtable->playSound(menu->audio, sounds[TUTORIAL_DRONE], 0, true);
+    int32_t music = -1;
+    int pageIndex = TUTORIAL_THERE;
+    N3DSMenuTutorialChoice choice = {.x = 150, .y = 110};
+    size_t visible = 0;
+    float pageTime = 0, letterTime = 0, finishedAt = -1, confirmedAt = -1;
+    float heartTime = 0, backgroundTime = 0, musicPitch = 0.02f;
+    float finishTime = 0;
+    bool finishing = false;
+    const char* saveError = NULL;
+    u64 lastTick = svcGetSystemTick();
+    hidScanInput();
+    while (aptMainLoop()) {
+        u64 tick = svcGetSystemTick();
+        float dt = fminf(0.1f, (float)((double)(tick - lastTick) / SYSCLOCK_ARM11));
+        lastTick = tick;
+        menu->audio->vtable->update(menu->audio, dt);
+        hidScanInput();
+        u32 down = hidKeysDown(), held = hidKeysHeld();
+        if (down & KEY_START) break;
+        const N3DSMenuTutorialPage* page = &pages[pageIndex];
+        size_t length = strlen(page->text);
+        pageTime += dt;
+        if (pageIndex >= TUTORIAL_EXCELLENT && pageIndex <= TUTORIAL_MAY_BEGIN)
+            heartTime += dt;
+        if (pageIndex >= TUTORIAL_WELCOME && pageIndex < TUTORIAL_RECORDED) {
+            backgroundTime += dt;
+            float pitch = fminf(0.96f, 0.02f + floorf(backgroundTime * 30) * 0.02f);
+            if (musicPitch != pitch) {
+                musicPitch = pitch;
+                menu->audio->vtable->setSoundPitch(menu->audio, music, musicPitch);
+            }
+        }
+        if (finishing) {
+            finishTime += dt;
+            if (finishTime >= 0.6f) {
+                completed = true;
+                break;
+            }
+        } else {
+            int letterFrames = pageIndex < TUTORIAL_WELCOME ? 4 : 2;
+            if (pageTime >= page->delay && visible < length) {
+                letterTime -= dt * ((held & KEY_B) ? 3 : 1);
+                while (letterTime <= 0 && visible < length) {
+                    unsigned char c = page->text[visible++];
+                    if (c == '^') {
+                        int pause = page->text[visible++] - '0';
+                        letterTime += (pauses[pause] + letterFrames) / 30.0f;
+                    } else if (c != '\n') {
+                        letterTime += letterFrames / 30.0f;
+                    }
+                }
+            }
+            bool advance = (down & KEY_A) != 0;
+            if (advance && (visible < length || pageTime < page->delay)) {
+                pageTime = fmaxf(pageTime, page->delay);
+                visible = length;
+                advance = false;
+            }
+            if (visible == length && finishedAt < 0) {
+                finishedAt = pageTime;
+            }
+            float choiceAge = finishedAt < 0 ? -1 : pageTime - finishedAt;
+            if (page->choiceCount > 0 && choiceAge >= 1.0f / 3 && confirmedAt < 0) {
+                if (page->choiceCount >= 3) {
+                    if (down & KEY_UP)
+                        choice.selected = (choice.selected + page->choiceCount - 1) % page->choiceCount;
+                    if (down & KEY_DOWN)
+                        choice.selected = (choice.selected + 1) % page->choiceCount;
+                } else {
+                    if (down & (KEY_LEFT | KEY_UP)) choice.selected = 0;
+                    if (down & (KEY_RIGHT | KEY_DOWN)) choice.selected = 1;
+                }
+                if (advance) {
+                    saveError = n3ds_menuTutorialChoose(menu, pageIndex, choice.selected);
+                    if (saveError == NULL) confirmedAt = pageTime;
+                }
+            }
+            bool next = false;
+            if (page->choiceCount > 0) {
+                next = confirmedAt >= 0 && pageTime - confirmedAt >= 26.0f / 30;
+            } else if (finishedAt >= 0) {
+                next = advance || (saveError == NULL && choiceAge >= page->hold + 1.333f);
+            }
+            if (next && pageIndex == TUTORIAL_BEGIN) {
+                saveError = n3ds_menuGasterDone();
+                finishing = saveError == NULL;
+            } else if (next) {
+                ++pageIndex;
+                page = &pages[pageIndex];
+                visible = 0;
+                pageTime = 0;
+                letterTime = 0;
+                finishedAt = -1;
+                confirmedAt = -1;
+                choice.selected = 0;
+                if (pageIndex == TUTORIAL_RECORDED)
+                    menu->audio->vtable->stopSound(menu->audio, music);
+                if (pageIndex == TUTORIAL_EXCELLENT)
+                    menu->audio->vtable->playSound(menu->audio, sounds[TUTORIAL_APPEARANCE], 0, false);
+                if (pageIndex == TUTORIAL_NOW)
+                    menu->audio->vtable->setSoundGain(menu->audio, drone, 0, 2000);
+                if (pageIndex == TUTORIAL_WELCOME) {
+                    menu->audio->vtable->playSound(menu->audio, sounds[TUTORIAL_APPEARANCE], 0, false);
+                    menu->audio->vtable->stopSound(menu->audio, drone);
+                    menu->audio->vtable->setSoundPitch(menu->audio, sounds[TUTORIAL_MUSIC], musicPitch);
+                    music = menu->audio->vtable->playSound(menu->audio, sounds[TUTORIAL_MUSIC], 0, true);
+                }
+            }
+        }
+        float textAlpha = 1;
+        float afterText = finishedAt < 0 ? 0 : pageTime - finishedAt;
+        bool drawDepth = pageIndex >= TUTORIAL_WELCOME && pageIndex < TUTORIAL_RECORDED;
+        if (page->choiceCount == 0 && finishedAt >= 0)
+            textAlpha = fmaxf(0, 1 - fmaxf(0, afterText - page->hold) * 0.75f);
+        if (confirmedAt >= 0)
+            textAlpha = fmaxf(0, 1 - (pageTime - confirmedAt) * 1.05f);
+        uint32_t fadeColor = C2D_Color32(255, 255, 255, C2D_FloatToU8(finishTime / 0.6f));
+        if (!C3D_FrameBegin(C3D_FRAME_SYNCDRAW)) break;
+        C2D_Prepare();
+        C2D_TextBufClear(screen->textBuffer);
+        C2D_TargetClear(screen->target, C2D_Color32(0, 0, 0, 255));
+        C2D_SceneBegin(screen->target);
+        if (drawDepth)
+            n3ds_menuTutorialIMAGEDEPTHS(depthImage, backgroundTime, 400);
+        if (pageIndex >= TUTORIAL_EXCELLENT && pageIndex <= TUTORIAL_WELCOME) {
+            float frame = floorf(heartTime * 30);
+            float t = fminf(12, -10 + frame * 0.5f);
+            if (pageIndex == TUTORIAL_WELCOME)
+                t = fmaxf(-10, 10 - floorf(pageTime * 30) * 0.5f);
+            n3ds_menuTutorialSoul(soulImage, t, sinf(fmaxf(0, frame - 20) / 16) * 2);
+        }
+        n3ds_menuTutorialText(menu, page, visible, pageTime, textAlpha,
+            pageIndex >= TUTORIAL_RECORDED);
+        if (!finishing && saveError != NULL) {
+            uint32_t white = C2D_Color32(255, 255, 255, 255);
+            n3ds_menuDrawMessage(menu, screen, saveError, 56, 100, 1, 288, 3, white);
+            n3ds_menuDrawText(menu, screen, "A: retry saving", 56, 155, 1, 288, white);
+        }
+        if (finishing)
+            C2D_DrawRectSolid(0, 0, 0.1f, 400, 240, fadeColor);
+        C2D_TargetClear(menu->target, C2D_Color32(0, 0, 0, 255));
+        C2D_SceneBegin(menu->target);
+        if (drawDepth)
+            n3ds_menuTutorialIMAGEDEPTHS(depthImage, backgroundTime, 320);
+        if (page->choiceCount > 0 && finishedAt >= 0) {
+            float confirmedAge = confirmedAt < 0 ? -1 : pageTime - confirmedAt;
+            n3ds_menuTutorialChoices(menu, screen, page, pageIndex, soulImage,
+                &choice, afterText, confirmedAge, dt);
+        }
+        if (finishing)
+            C2D_DrawRectSolid(0, 0, 0.1f, 320, 240, fadeColor);
+        C2D_Flush();
+        C3D_FrameEnd(0);
+        gspWaitForVBlank();
+    }
+    if (C3D_FrameBegin(C3D_FRAME_SYNCDRAW)) C3D_FrameEnd(0);
+cleanup:
+    for (int i = 0; i < TUTORIAL_SOUND_COUNT; ++i) {
+        if (sounds[i] < 0) continue;
+        menu->audio->vtable->stopSound(menu->audio, sounds[i]);
+        menu->audio->vtable->destroyStream(menu->audio, sounds[i]);
+    }
+    if (depth != NULL) C2D_SpriteSheetFree(depth);
+    if (soul != NULL) C2D_SpriteSheetFree(soul);
+    return completed;
+}
+
 static void n3ds_menuFree(N3DSMenu* menu) {
     for (int i = 0; i < menu->gameCount; ++i) n3ds_menuIconFree(&menu->icons[i]);
     free(menu->icons);
@@ -538,7 +1165,7 @@ static void n3ds_menuOpenSettings(N3DSMenu* menu) {
 
 static int n3ds_menuOptionCount(const N3DSMenu* menu) {
     switch (menu->page) {
-    case N3DS_MENU_SETTINGS: return 3;
+    case N3DS_MENU_SETTINGS: return menu->gameCount > 0 ? 3 : 2;
     case N3DS_MENU_GAME_OPTIONS: return N3DS_GAME_OPTION_COUNT - (menu->editingGame == NULL);
     case N3DS_MENU_DEV_OPTIONS: return N3DS_DEV_SETTING_COUNT;
     case N3DS_MENU_KEYS: return N3DS_KEY_MAPPING_COUNT + 1;
@@ -611,6 +1238,7 @@ static const char* n3ds_menuOptionLabel(N3DSMenu* menu, const N3DSMenuGame* game
     if (menu->page == N3DS_MENU_SETTINGS) {
         static const char* labels[] = {"This game", "Game defaults", "Launcher"};
         static const char* details[] = {NULL, "Defaults for all games", "UI, music, game list"};
+        if (menu->gameCount == 0) ++option;
         snprintf(value, capacity, "%s", option == 0 ? game->name : details[option]);
         return labels[option];
     }
@@ -950,11 +1578,12 @@ static void n3ds_menuSettingsInput(N3DSMenu* menu, N3DSMenuGame* game, u32 down,
         n3ds_menuPlaySound(menu, 2);
         int option = n3ds_menuGameOption(menu, menu->option);
         if (menu->page == N3DS_MENU_SETTINGS) {
-            if (menu->option == 2) n3ds_menuSetPage(menu, N3DS_MENU_LAUNCHER_OPTIONS);
+            int scope = menu->option + (menu->gameCount == 0);
+            if (scope == 2) n3ds_menuSetPage(menu, N3DS_MENU_LAUNCHER_OPTIONS);
             else {
-                menu->editingDefaults = menu->option == 1;
+                menu->editingDefaults = scope == 1;
                 menu->editingGame = menu->editingDefaults ? NULL : game;
-                snprintf(menu->editName, sizeof(menu->editName), "%s", game->name);
+                snprintf(menu->editName, sizeof(menu->editName), "%s", game != NULL ? game->name : "");
                 menu->nameEdited = false;
                 menu->edit = menu->defaults;
                 if (menu->editingDefaults) snprintf(menu->settingsPath, sizeof(menu->settingsPath), "%s", N3DS_SETTINGS_PATH);
@@ -1193,7 +1822,7 @@ static void n3ds_menuDrawBasic(N3DSMenu* menu, N3DSLoadingScreen* screen,
     uint32_t gray = C2D_Color32(170, 170, 170, 255);
     n3ds_menuDrawText(menu, screen, "Cinnamon", 8, 4, 1.4f, 304, blue);
     n3ds_menuDrawText(menu, screen, "Select a game", 24, 36, 1, 272, white);
-    if (menu->launcher.showPaths) {
+    if (gameCount > 0 && menu->launcher.showPaths) {
         const char* folder = games[selected].folder;
         if (strncmp(folder, "sdmc:/", 6) == 0) folder += 6;
         n3ds_menuDrawScrollingText(menu, screen, folder, 24, 50, 0.65f, 272, 320, false,
@@ -1213,7 +1842,7 @@ static void n3ds_menuDrawBasic(N3DSMenu* menu, N3DSLoadingScreen* screen,
     if (first > 0) n3ds_menuDrawText(menu, screen, "^", 278, 66, 1, 16, blue);
     if (first + visible < gameCount) n3ds_menuDrawText(menu, screen, "v", 278, 171, 1, 16, blue);
     char position[48];
-    snprintf(position, sizeof(position), "%d/%d", selected + 1, gameCount);
+    snprintf(position, sizeof(position), "%d/%d", gameCount > 0 ? selected + 1 : 0, gameCount);
     n3ds_menuDrawText(menu, screen, position, 278, 193, 0.6f, 34, gray);
     n3ds_menuDrawText(menu, screen, confirmChoice >= 0 ? "Continue" : "Settings", 55, 193, 1, 110,
         footerChoice == 0 || confirmChoice == 0 ? blue : gray);
@@ -1266,7 +1895,7 @@ static void n3ds_menuDraw(N3DSMenu* menu, N3DSLoadingScreen* screen,
     if (confirmChoice < 0 && first + N3DS_MENU_VISIBLE_GAMES < gameCount)
         n3ds_menuDrawText(menu, screen, "v", 278, 165, 1, 16, white);
     char position[48];
-    snprintf(position, sizeof(position), "%d/%d", selected + 1, gameCount);
+    snprintf(position, sizeof(position), "%d/%d", gameCount > 0 ? selected + 1 : 0, gameCount);
     n3ds_menuDrawText(menu, screen, position, 278, 193, 0.6f, 34, dim);
     n3ds_menuDrawText(menu, screen, confirmChoice >= 0 ? "A: confirm" : "Settings",
         55, 193, 1, 110, footerChoice == 0 ? selectedColor : dim);
@@ -1274,6 +1903,26 @@ static void n3ds_menuDraw(N3DSMenu* menu, N3DSLoadingScreen* screen,
         185, 193, 1, 80, footerChoice == 1 ? selectedColor : dim);
 
     n3ds_menuDrawCredits(menu, screen);
+}
+
+static void n3ds_menuDrawNoGames(N3DSMenu* menu) {
+    N3DSLoadingScreen screen = {.textBuffer = menu->infoTextBuffer};
+    C2D_TextBufClear(screen.textBuffer);
+    uint32_t white = C2D_Color32(255, 255, 255, 255);
+    n3ds_menuDrawMessage(menu, &screen, "Hey, you don't have any games on here..",
+        16, 12, 1, 368, 2, white);
+    n3ds_menuDrawMessage(menu, &screen,
+        "Did you preprocess your games, or place them at the right location (being 3ds/cinnamon?)",
+        16, 51, 0.85f, 368, 3, white);
+    n3ds_menuDrawText(menu, &screen, "To install a game for Cinnamon, visit",
+        16, 99, 0.85f, 368, white);
+    n3ds_menuDrawText(menu, &screen,
+        "https://project-sunshine-native.github.io/website/patcher.html",
+        16, 117, 0.75f, 368, white);
+    n3ds_menuDrawMessage(menu, &screen,
+        "Click Other, then put a game folder in containing your games data.win\n"
+        "Preprocess, then unzip the zip to the root of your SD or move the 3ds folder inside to your SD root.",
+        16, 139, 0.85f, 368, 6, white);
 }
 
 static void n3ds_menuDrawInfo(N3DSMenu* menu, const N3DSMenuGame* game) {
@@ -1304,7 +1953,7 @@ static void n3ds_menuDrawInfo(N3DSMenu* menu, const N3DSMenuGame* game) {
 }
 
 int n3ds_loadSelectGame(N3DSLoadingScreen* screen, char* const* gamePaths, int gameCount) {
-    if (screen == NULL || screen->target == NULL || screen->textBuffer == NULL || gameCount <= 0)
+    if (screen == NULL || screen->target == NULL || screen->textBuffer == NULL || gameCount < 0)
         return -1;
     N3DSMenu menu = {0};
     menu.target = C3D_RenderTargetCreate(240, 320, GPU_RB_RGBA8, -1);
@@ -1324,7 +1973,10 @@ int n3ds_loadSelectGame(N3DSLoadingScreen* screen, char* const* gamePaths, int g
         n3ds_menuFree(&menu);
         return -1;
     }
-    if (!n3ds_menuLoadFont(&menu)) {
+    menu.defaults = n3ds_settingsDefaults();
+    n3ds_settingsLoad(N3DS_SETTINGS_PATH, &menu.defaults, &menu.launcher);
+    bool firstRun = !n3ds_menuGasterByeBye();
+    if (!n3ds_menuLoadFont(&menu, firstRun ? "tutorial_font" : "font")) {
         n3ds_loadWaitForStart(screen, "Missing launcher font. Press START.");
         n3ds_menuFree(&menu);
         return -1;
@@ -1342,25 +1994,40 @@ int n3ds_loadSelectGame(N3DSLoadingScreen* screen, char* const* gamePaths, int g
     if (menu.defaultIcon != NULL)
         C3D_TexSetFilter(C2D_SpriteSheetGetImage(menu.defaultIcon, 0).tex, GPU_LINEAR, GPU_LINEAR);
 
-    N3DSMenuGame* games = safeCalloc((size_t)gameCount, sizeof(*games));
+    N3DSMenuGame* games = gameCount > 0 ? safeCalloc((size_t)gameCount, sizeof(*games)) : NULL;
     menu.games = games;
-    menu.icons = safeCalloc((size_t)gameCount, sizeof(*menu.icons));
+    menu.icons = gameCount > 0 ? safeCalloc((size_t)gameCount, sizeof(*menu.icons)) : NULL;
     menu.gameCount = gameCount;
-    n3ds_settingsLoad(N3DS_SETTINGS_PATH, NULL, &menu.launcher);
-    menu.uiStyle = (N3DSLauncherUI)menu.launcher.uiStyle;
-    menu.postgame = menu.uiStyle == N3DS_LAUNCHER_STORY;
-    if (menu.postgame && !n3ds_menuLoadPostgameAssets(&menu)) {
-        n3ds_loadWaitForStart(screen, "Missing postgame fountain sprites. Press START.");
-        n3ds_menuFree(&menu);
-        return -1;
-    }
+    menu.uiStyle = firstRun ? N3DS_LAUNCHER_DELTARUNE : (N3DSLauncherUI)menu.launcher.uiStyle;
     for (int i = 0; i < gameCount; ++i) {
         games[i].path = gamePaths[i];
         games[i].pathIndex = i;
     }
     n3ds_menuInitAudio(&menu);
     if (!n3ds_menuIntro(screen->target, menu.target, menu.audio, menu.launcher.musicVolume,
-            menu.uiStyle == N3DS_LAUNCHER_DELTARUNE && menu.launcher.showIntro, n3ds_menuPreload, &menu)) {
+            !firstRun && menu.uiStyle == N3DS_LAUNCHER_DELTARUNE && menu.launcher.showIntro,
+            n3ds_menuPreload, &menu)) {
+        n3ds_menuFree(&menu);
+        return -1;
+    }
+    if (firstRun) {
+        if (!n3ds_menuGASTERTutorial(&menu, screen)) {
+            n3ds_menuFree(&menu);
+            return -1;
+        }
+        C2D_SpriteSheetFree(menu.font);
+        menu.font = NULL;
+        memset(menu.glyphs, 0, sizeof(menu.glyphs));
+        if (!n3ds_menuLoadFont(&menu, "font")) {
+            n3ds_loadWaitForStart(screen, "Missing launcher font. Press START.");
+            n3ds_menuFree(&menu);
+            return -1;
+        }
+    }
+    menu.uiStyle = (N3DSLauncherUI)menu.launcher.uiStyle;
+    menu.postgame = menu.uiStyle == N3DS_LAUNCHER_STORY;
+    if (menu.postgame && !n3ds_menuLoadPostgameAssets(&menu)) {
+        n3ds_loadWaitForStart(screen, "Missing postgame fountain sprites. Press START.");
         n3ds_menuFree(&menu);
         return -1;
     }
@@ -1375,9 +2042,9 @@ int n3ds_loadSelectGame(N3DSLoadingScreen* screen, char* const* gamePaths, int g
     if (selected >= n3ds_menuVisibleRows(&menu)) first = selected - n3ds_menuVisibleRows(&menu) + 1;
     int result = -1;
     int confirmChoice = -1;
-    int footerChoice = -1;
-    float soulX = 65;
-    float soulY = 72;
+    int footerChoice = gameCount > 0 ? -1 : 0;
+    float soulX = gameCount > 0 ? 65 : 40;
+    float soulY = gameCount > 0 ? 72 : 195;
     float phase = 0;
     bool touching = false;
     bool dragged = false;
@@ -1405,8 +2072,9 @@ int n3ds_loadSelectGame(N3DSLoadingScreen* screen, char* const* gamePaths, int g
         if (finishFrames > 0) {
             if (--finishFrames == 0) break;
         } else if (menu.page != N3DS_MENU_GAMES) {
-            int pathIndex = games[selected].pathIndex;
-            n3ds_menuSettingsInput(&menu, &games[selected], down, held, dt);
+            N3DSMenuGame* game = gameCount > 0 ? &games[selected] : NULL;
+            int pathIndex = game != NULL ? game->pathIndex : -1;
+            n3ds_menuSettingsInput(&menu, game, down, held, dt);
             if (menu.page == N3DS_MENU_GAMES) {
                 n3ds_menuSortGames(&menu, games, gameCount);
                 for (int i = 0; i < gameCount; ++i)
@@ -1431,7 +2099,9 @@ int n3ds_loadSelectGame(N3DSLoadingScreen* screen, char* const* gamePaths, int g
             if (move && confirmChoice < 0) {
                 bool up = (direction & KEY_UP) != 0;
                 bool downHeld = (direction & KEY_DOWN) != 0;
-                if (up != downHeld) {
+                if (up != downHeld && gameCount == 0) {
+                    footerChoice = 1 - footerChoice;
+                } else if (up != downHeld) {
                     if (up) {
                         if (footerChoice == 1) footerChoice = 0;
                         else if (footerChoice == 0) {
@@ -1464,12 +2134,12 @@ int n3ds_loadSelectGame(N3DSLoadingScreen* screen, char* const* gamePaths, int g
             if (down & KEY_TOUCH) {
                 touchPosition touch;
                 hidTouchRead(&touch);
-                touching = n3ds_menuTouchInList(&menu, &touch);
+                touching = gameCount > 0 && n3ds_menuTouchInList(&menu, &touch);
                 dragged = false;
                 touchStartX = touch.px;
                 touchStartY = touch.py;
                 touchFirst = first;
-                if (confirmChoice < 0 && touch.px >= 270 && touch.px < 305) {
+                if (gameCount > 0 && confirmChoice < 0 && touch.px >= 270 && touch.px < 305) {
                     footerChoice = -1;
                     if (touch.py >= 45 && touch.py < 85 && first > 0)
                         selected = first - 1;
@@ -1545,7 +2215,7 @@ int n3ds_loadSelectGame(N3DSLoadingScreen* screen, char* const* gamePaths, int g
                 confirmChoice = -1;
                 footerChoice = 0;
                 n3ds_menuOpenSettings(&menu);
-            } else if (activate) {
+            } else if (activate && gameCount > 0) {
                 n3ds_menuPlaySound(&menu, confirmChoice == 1 ? 3 : 2);
                 touching = false;
                 if (confirmChoice < 0) confirmChoice = 0;
@@ -1571,7 +2241,7 @@ int n3ds_loadSelectGame(N3DSLoadingScreen* screen, char* const* gamePaths, int g
         if (fabsf(targetX - soulX) <= 2) soulX = targetX;
         if (fabsf(targetY - soulY) <= 2) soulY = targetY;
         phase += dt * 30;
-        if (menu.infoGameIndex != games[selected].pathIndex) {
+        if (gameCount > 0 && menu.infoGameIndex != games[selected].pathIndex) {
             menu.infoGameIndex = games[selected].pathIndex;
             menu.infoTime = 0;
         } else menu.infoTime += dt;
@@ -1583,7 +2253,10 @@ int n3ds_loadSelectGame(N3DSLoadingScreen* screen, char* const* gamePaths, int g
         C3D_StencilTest(false, GPU_ALWAYS, 0, 0xFF, 0xFF);
         C2D_TargetClear(screen->target, C2D_Color32(0, 0, 0, 255));
         C2D_SceneBegin(screen->target);
-        if (finishFrames == 0) n3ds_menuDrawInfo(&menu, &games[selected]);
+        if (finishFrames == 0) {
+            if (gameCount > 0) n3ds_menuDrawInfo(&menu, &games[selected]);
+            else n3ds_menuDrawNoGames(&menu);
+        }
         C2D_TargetClear(menu.target, C2D_Color32(0, 0, 0, 255));
         C2D_SceneBegin(menu.target);
         if (finishFrames == 0) {
@@ -1591,7 +2264,7 @@ int n3ds_loadSelectGame(N3DSLoadingScreen* screen, char* const* gamePaths, int g
                 n3ds_menuDraw(&menu, screen, games, gameCount, selected, first, confirmChoice,
                     footerChoice, soulX, soulY, phase);
             else if (menu.page == N3DS_MENU_RENAME) n3ds_menuDrawKeyboard(&menu, screen);
-            else n3ds_menuDrawSettings(&menu, screen, &games[selected], phase);
+            else n3ds_menuDrawSettings(&menu, screen, gameCount > 0 ? &games[selected] : NULL, phase);
         }
         C2D_Flush();
         C3D_FrameEnd(0);

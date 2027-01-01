@@ -42,4 +42,5 @@ void n3ds_loadSetGameName(N3DSLoadingScreen* screen, const char* gameName);
 void n3ds_loadSet(
     N3DSLoadingScreen* screen, const char* statusLine, int chunkIndex, int totalChunks);
 void n3ds_loadWaitForStart(N3DSLoadingScreen* screen, const char* statusLine);
+void n3ds_loadAssetError(N3DSLoadingScreen* screen, const char* asset);
 int n3ds_loadSelectGame(N3DSLoadingScreen* screen, char* const* gamePaths, int gameCount);

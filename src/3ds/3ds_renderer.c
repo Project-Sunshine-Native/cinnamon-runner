@@ -403,6 +403,7 @@ typedef struct {
     bool cacheAtlas;
     bool roomPreload;
     bool halfResApplicationSurface;
+    bool halfResApplicationSurfaceSetting;
     bool gameOnBottom;
     bool filteringOff;
     int scaling;
@@ -5821,6 +5822,17 @@ static int32_t C3D_ensureAppSurface(
     Renderer* base, int32_t width, int32_t height) {
     assert(base != NULL);
     N3DSRenderer* renderer = (N3DSRenderer*)base;
+    bool stereo = !renderer->gameOnBottom && osGet3DSliderState() > 0.0f;
+    bool halfRes = renderer->halfResApplicationSurfaceSetting || stereo;
+    renderer->drawContext.forceNearest = renderer->filteringOff || stereo;
+    n3ds_c3dSetTexFilter(&renderer->drawContext, base->texFilter);
+    if (renderer->halfResApplicationSurface != halfRes) {
+        C3D_destroySurfaceSlot(renderer, renderer->stereoAppSurfaceId);
+        renderer->stereoAppSurfaceId = -1;
+        C3D_destroySurfaceSlot(renderer, renderer->applicationSurfaceId);
+        renderer->applicationSurfaceId = APPLICATION_SURFACE_ID;
+        renderer->halfResApplicationSurface = halfRes;
+    }
     if (base->runner == NULL || !base->runner->usingAppSurface || width <= 0 || height <= 0) {
         if (renderer->applicationSurfaceId >= 0) {
             C3D_destroySurfaceSlot(renderer, renderer->applicationSurfaceId);
@@ -7724,6 +7736,7 @@ Renderer* C3D_create(const N3DSRunnerSettings* settings) {
     halfResApplicationSurface = true;
 #endif
     renderer->halfResApplicationSurface = halfResApplicationSurface;
+    renderer->halfResApplicationSurfaceSetting = halfResApplicationSurface;
     renderer->atlasTextureCacheBytes = (uint32_t)settings->atlasTextureCacheMb * 1024u * 1024u;
     if (renderer->atlasTextureCacheBytes > n3ds_getTextureCacheBytes())
         renderer->atlasTextureCacheBytes = n3ds_getTextureCacheBytes();
