@@ -840,6 +840,11 @@ static uint32_t C3D_makeTextureClearColor(uint32_t bgr, float alpha, GPU_TEXCOLO
             (((uint16_t)(b >> 4)) << 4) | (uint16_t)(a >> 4));
         return ((uint32_t)packed << 16) | (uint32_t)packed;
     }
+    case GPU_RGB565: {
+        uint16_t packed = (uint16_t)((((uint16_t)(r >> 3)) << 11) | (((uint16_t)(g >> 2)) << 5) |
+            (uint16_t)(b >> 3));
+        return ((uint32_t)packed << 16) | (uint32_t)packed;
+    }
     case GPU_RGB8:
         return ((uint32_t)r << 24) | ((uint32_t)g << 16) | ((uint32_t)b << 8);
     case GPU_RGBA8:
@@ -854,6 +859,8 @@ static GX_TRANSFER_FORMAT C3D_transferFormatForTex(GPU_TEXCOLOR format) {
         return GX_TRANSFER_FMT_RGB8;
     case GPU_RGBA4:
         return GX_TRANSFER_FMT_RGBA4;
+    case GPU_RGB565:
+        return GX_TRANSFER_FMT_RGB565;
     case GPU_RGBA8:
     default:
         return GX_TRANSFER_FMT_RGBA8;
@@ -4118,7 +4125,7 @@ static int32_t C3D_createSurfaceExt(Renderer* base, int32_t width, int32_t heigh
         return C3D_createSurface(base, width, height);
     // This is a user surface: keep its full 320x240 size even with APPSURFACE-HALF.
     int32_t surfaceID = C3D_createSurfaceStorageEx(
-        base, width, height, width, height, true, GPU_RGBA4, true, true);
+        base, width, height, width, height, true, GPU_RGB565, true, true);
     if (surfaceID >= 0) ((N3DSRenderer*)base)->bottomSurfaceId = surfaceID;
     return surfaceID;
 }
@@ -4767,7 +4774,7 @@ static void C3D_surfaceResize(
         newId = C3D_createAppSurface(base, width, height);
     } else if (wasBottomSurface) {
         newId = C3D_createSurfaceStorageEx(
-            base, width, height, width, height, true, GPU_RGBA4, true, true);
+            base, width, height, width, height, true, GPU_RGB565, true, true);
     } else {
         newId = C3D_createSurface(base, width, height);
     }
