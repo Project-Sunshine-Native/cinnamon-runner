@@ -1441,7 +1441,10 @@ elseif(PLATFORM STREQUAL "3ds")
     endif()
 
     set(N3DS_HAVE_BANNER FALSE)
-    if(CTR_BANNERTOOL AND EXISTS ${N3DS_RESOURCE_ROOT}/meta/banner.png AND EXISTS ${N3DS_RESOURCE_ROOT}/meta/audio.wav)
+    if(EXISTS ${N3DS_RESOURCE_ROOT}/meta/banner.bnr)
+        set(N3DS_BANNER ${N3DS_RESOURCE_ROOT}/meta/banner.bnr)
+        set(N3DS_HAVE_BANNER TRUE)
+    elseif(CTR_BANNERTOOL AND EXISTS ${N3DS_RESOURCE_ROOT}/meta/banner.png AND EXISTS ${N3DS_RESOURCE_ROOT}/meta/audio.wav)
         set(N3DS_BANNER_CWAV ${N3DS_GENERATED_DIR}/banner.cwav)
         add_custom_command(
             OUTPUT ${N3DS_BANNER}
