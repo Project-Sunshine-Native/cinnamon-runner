@@ -3110,33 +3110,29 @@ static bool C3D_isNativeScreenOverride(
     return true;
 }
 
-static void C3D_snapSpritePosition(N3DSRenderer* renderer, float left,
+static void C3D_floorSpritePosition(N3DSRenderer* renderer, float left,
     float top, float* x, float* y) {
-    if (renderer->base.texFilter) return;
-    bool snapInViewport =
-        (renderer->halfResApplicationSurface &&
-            renderer->currentTargetSurfaceId == renderer->applicationSurfaceId) ||
-        (renderer->bottomSurfaceId >= 0 &&
-            renderer->currentTargetSurfaceId == renderer->bottomSurfaceId);
-    if (!snapInViewport || renderer->customCameraTransformActive || renderer->screenTransformActive ||
+    if (renderer->base.texFilter || !renderer->halfResApplicationSurface ||
+        renderer->currentTargetSurfaceId != renderer->applicationSurfaceId ||
+        renderer->customCameraTransformActive || renderer->screenTransformActive ||
         renderer->currentViewAngle != 0.0f || renderer->currentViewW <= 0 ||
         renderer->currentViewH <= 0 || renderer->base.CPortW <= 0 || renderer->base.CPortH <= 0) {
-        *x = (float)(int32_t)*x;
-        *y = (float)(int32_t)*y;
+        *x = floorf(*x);
+        *y = floorf(*y);
         return;
     }
     float scaleX = (float)renderer->base.CPortW / (float)renderer->currentViewW;
     float scaleY = (float)renderer->base.CPortH / (float)renderer->currentViewH;
     float screenX = (*x + left - (float)renderer->currentViewX) * scaleX;
     float screenY = (*y + top - (float)renderer->currentViewY) * scaleY;
-    *x += ((float)(int32_t)screenX - screenX) / scaleX;
-    *y += ((float)(int32_t)screenY - screenY) / scaleY;
+    *x += (floorf(screenX) - screenX) / scaleX;
+    *y += (floorf(screenY) - screenY) / scaleY;
 }
 
-static bool C3D_shouldSnapSprite(float xscale, float yscale, float angleDeg) {
+static bool C3D_shouldFloorSprite(float xscale, float yscale, float angleDeg) {
     float scale = fabsf(xscale);
     return fabsf(angleDeg) <= 0.0001f && scale >= 1.0f &&
-        scale == fabsf(yscale) && scale == (float)(int32_t)scale;
+        scale == fabsf(yscale) && scale == floorf(scale);
 }
 
 static void C3D_drawSprite(Renderer* base, int32_t tpagIndex, float x, float y,
@@ -3178,8 +3174,8 @@ static void C3D_drawSprite(Renderer* base, int32_t tpagIndex, float x, float y,
     if (xscale == 0.0f || yscale == 0.0f) return;
     float left = ((float)tpag->targetX - originX) * xscale;
     float top = ((float)tpag->targetY - originY) * yscale;
-    if (C3D_shouldSnapSprite(xscale, yscale, angleDeg)) {
-        C3D_snapSpritePosition(renderer, left, top, &x, &y);
+    if (C3D_shouldFloorSprite(xscale, yscale, angleDeg)) {
+        C3D_floorSpritePosition(renderer, left, top, &x, &y);
     }
     N3DSDrawMapper mapper;
     C3D_mapInitSprite(&mapper, x, y, 1.0f, 1.0f, angleDeg);
@@ -3231,8 +3227,8 @@ static void C3D_drawSpritePart(Renderer* base, int32_t tpagIndex, float srcOffX,
     }
     if (xscale == 0.0f || yscale == 0.0f) return;
     N3DSDrawMapper mapper;
-    if (C3D_shouldSnapSprite(xscale, yscale, angleDeg)) {
-        C3D_snapSpritePosition(renderer, 0.0f, 0.0f, &x, &y);
+    if (C3D_shouldFloorSprite(xscale, yscale, angleDeg)) {
+        C3D_floorSpritePosition(renderer, 0.0f, 0.0f, &x, &y);
     }
     C3D_mapInitPart(&mapper, srcW, srcH, x, y, xscale, yscale, angleDeg, pivotX, pivotY);
     float dstLeft = 0.0f;
@@ -3330,6 +3326,99 @@ static void C3D_drawSpritePos(Renderer* base, int32_t tpagIndex, float x1, float
     C3D_emitMappedQuad(renderer, tex, region, &mapper, 0.0f, 0.0f, (float)region->width,
         (float)region->height, 0.0f, 0.0f, (float)tpag->sourceWidth, (float)tpag->sourceHeight,
         rgba, rgba, rgba, rgba);
+}
+
+bool C3D_drawPackedTilemap(Renderer* base, const RoomLayerTilesData* data,
+    const Background* tileset, uint32_t firstX, uint32_t firstY, uint32_t endX,
+    uint32_t endY, float offsetX, float offsetY) {
+    enum { CACHE_SIZE = 64, TILE_INDEX_MASK = 0x7ffff };
+    N3DSRenderer* renderer = (N3DSRenderer*)base;
+    int32_t tpag = tileset->tpagIndex;
+    float view[4];
+    if (firstX >= endX || firstY >= endY) return true;
+    if (renderer->screenTransformActive || !C3D_getTileCullRect(base, view) ||
+        endX - firstX > CACHE_SIZE || !isfinite(offsetX) || !isfinite(offsetY) ||
+        (uint32_t)tpag >= renderer->tpagBindingCount ||
+        renderer->tpagBindings[tpag].source != N3DS_TPAG_SOURCE_ATLAS ||
+        !renderer->tpagBindings[tpag].hasTilemapEntries ||
+        C3D_isNativeScreenOverride(renderer, tpag, NULL)) return false;
+
+    for (uint32_t y = firstY; y < endY; ++y) {
+        const uint32_t* row = &data->tileData[y * data->tilesX];
+        for (uint32_t x = firstX; x < endX; ++x) {
+            if ((row[x] & ~((uint32_t)TILE_INDEX_MASK)) != 0) return false;
+        }
+    }
+
+    uint32_t width = tileset->gms2TileWidth, height = tileset->gms2TileHeight;
+    float columns[CACHE_SIZE];
+    for (uint32_t x = firstX; x < endX; ++x) {
+        float left = (float)(x * width) + offsetX, unused = 0.0f;
+        C3D_floorSpritePosition(renderer, 0.0f, 0.0f, &left, &unused);
+        columns[x - firstX] = left;
+    }
+
+    struct {
+        uint32_t index;
+        uint32_t page;
+        float srcX, srcY;
+        N3DSUVRect uv;
+        const N3DSAtlasTileEntry* entry;
+    } cache[CACHE_SIZE] = {0};
+    uint32_t lastPage = UINT32_MAX;
+    for (uint32_t y = firstY; y < endY; ++y) {
+        float top = (float)(y * height) + offsetY, unused = 0.0f;
+        C3D_floorSpritePosition(renderer, 0.0f, 0.0f, &unused, &top);
+        float bottom = top + (float)height;
+        if (bottom <= view[1] || top >= view[3]) continue;
+
+        const uint32_t* row = &data->tileData[y * data->tilesX];
+        for (uint32_t x = firstX; x < endX; ++x) {
+            uint32_t tile = row[x];
+            if (tile == 0 || tile > tileset->gms2TileCount) continue;
+            float left = columns[x - firstX], right = left + (float)width;
+            if (right <= view[0] || left >= view[2]) continue;
+
+            uint32_t slot = tile & (CACHE_SIZE - 1u);
+            if (cache[slot].index != tile) {
+                uint32_t bx = tileset->gms2OutputBorderX, by = tileset->gms2OutputBorderY;
+                uint32_t col = tile % tileset->gms2TileColumns, line = tile / tileset->gms2TileColumns;
+                int32_t srcX = (int32_t)(col * (width + 2 * bx) + bx);
+                int32_t srcY = (int32_t)(line * (height + 2 * by) + by);
+                cache[slot].index = tile;
+                cache[slot].srcX = (float)srcX;
+                cache[slot].srcY = (float)srcY;
+                cache[slot].entry = C3D_findTilemapAtlasEntry(renderer, tpag, srcX, srcY, width, height);
+                cache[slot].page = UINT32_MAX;
+            }
+
+            const N3DSAtlasTileEntry* entry = cache[slot].entry;
+            if (entry != NULL && entry->pageIndex < renderer->atlas.pageCount &&
+                (lastPage == entry->pageIndex || C3D_loadRoomWantedAtlasPage(renderer, entry->pageIndex, NULL))) {
+                lastPage = entry->pageIndex;
+                N3DSAtlasPage* page = &renderer->atlas.pages[lastPage];
+                N3DSUVRect* uv = &cache[slot].uv;
+                if (cache[slot].page != lastPage) {
+                    C3D_uvSubRect(uv, &page->region, (float)entry->x, (float)entry->y,
+                        (float)(entry->x + entry->width), (float)(entry->y + entry->height));
+                    cache[slot].page = lastPage;
+                }
+                const N3DSVertex vertices[4] = {
+                    {{left, top}, {uv->left, uv->top}},
+                    {{right, top}, {uv->right, uv->top}},
+                    {{left, bottom}, {uv->left, uv->bottom}},
+                    {{right, bottom}, {uv->right, uv->bottom}},
+                };
+                n3ds_c3dQuad(&renderer->drawContext, &page->tex, vertices, 0xffffffffu);
+            } else {
+                lastPage = UINT32_MAX;
+                C3D_drawSpritePart(base, tpag, cache[slot].srcX, cache[slot].srcY, width, height,
+                    (float)(x * width) + offsetX, (float)(y * height) + offsetY,
+                    1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0xffffffu, 1.0f);
+            }
+        }
+    }
+    return true;
 }
 
 static void C3D_drawRectangle(Renderer* base, float x1, float y1, float x2, float y2,
@@ -3579,7 +3668,7 @@ static bool C3D_drawGlyph(N3DSRenderer* renderer, DataWin* dataWin,
     if (!renderer->base.texFilter && mapper->kind == N3DS_MAP_AXIS &&
         fabsf(mapper->axisScaleX) == 1.0f && fabsf(mapper->axisScaleY) == 1.0f) {
         alignedMapper = *mapper;
-        C3D_snapSpritePosition(renderer, left * mapper->axisScaleX,
+        C3D_floorSpritePosition(renderer, left * mapper->axisScaleX,
             top * mapper->axisScaleY, &alignedMapper.axisX, &alignedMapper.axisY);
         mapper = &alignedMapper;
     }
@@ -5926,6 +6015,7 @@ static RendererVtable gN3DSRendererVtable = {
     .drawTile = C3D_drawTile,
     .drawTileWithAlpha = C3D_drawTileWithAlpha,
     .getTilemapDrawBounds = C3D_getTilemapDrawBounds,
+    .drawPackedTilemap = C3D_drawPackedTilemap,
     .drawSpriteTiled = C3D_drawTiled,
     .createSurface = C3D_createSurface,
     .createSurfaceExt = C3D_createSurfaceExt,
@@ -5965,6 +6055,26 @@ void C3D_getViewRect(const Renderer* renderer, int32_t rect[4]) {
     rect[1] = n3ds->currentViewY;
     rect[2] = n3ds->currentViewW;
     rect[3] = n3ds->currentViewH;
+}
+
+bool C3D_getTileCullRect(const Renderer* renderer, float rect[4]) {
+    const N3DSRenderer* n3ds = (const N3DSRenderer*)renderer;
+    if (!n3ds->viewCullActive || n3ds->screenTransformActive ||
+        n3ds->customCameraTransformActive || n3ds->hostViewProjectionActive ||
+        n3ds->currentViewAngle != 0.0f || n3ds->currentViewW <= 0 || n3ds->currentViewH <= 0)
+        return false;
+
+    const Matrix4f* world = &renderer->gmlMatrices[MATRIX_WORLD];
+    for (int i = 0; i < 16; ++i) {
+        float expected = i % 5 == 0 ? 1.0f : 0.0f;
+        if (world->m[i] != expected) return false;
+    }
+
+    rect[0] = (float)n3ds->currentViewX;
+    rect[1] = (float)n3ds->currentViewY;
+    rect[2] = rect[0] + (float)n3ds->currentViewW;
+    rect[3] = rect[1] + (float)n3ds->currentViewH;
+    return true;
 }
 
 Renderer* C3D_create(

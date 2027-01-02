@@ -28,6 +28,12 @@ typedef struct {
 #define NATIVE_CALL_BINDING_INIT { nullptr, nullptr, -1 }
 #define NATIVE_ASSET_BINDING_INIT { nullptr, -1 }
 
+static inline int NativeScript_compareReals(GMLReal a, GMLReal b, GMLReal epsilon) {
+    GMLReal diff = a - b;
+    if (GMLReal_fabs(diff) <= epsilon) return 0;
+    return diff < 0.0 ? -1 : 1;
+}
+
 typedef struct {
     VMContext* ctx;
     RValue* temporaries;
@@ -65,6 +71,8 @@ RValue NativeScriptScope_storeTemp(NativeScriptScope* scope, int32_t index, RVal
 RValue NativeScriptScope_getTemp(const NativeScriptScope* scope, int32_t index);
 void NativeScriptScope_finish(NativeScriptScope* scope, RValue* outResult, RValue value);
 
+int32_t NativeScript_getSelfVarID(VMContext* ctx, const char* name);
+int32_t NativeScript_getGlobalVarID(VMContext* ctx, const char* name);
 RValue NativeScript_getVariable(VMContext* ctx, struct Instance* instance,
     NativeVarBinding* binding, const char* name);
 void NativeScript_setVariable(VMContext* ctx, struct Instance* instance,

@@ -782,6 +782,10 @@ void Runner_drawTileLayer(Runner* runner, RoomLayerTilesData* data, float layerO
         endY = tileLayerClampIndex(ceilf((bounds[3] - layerOffsetY + padding) / (float)tileH), data->tilesY);
     }
 
+    if (renderer->vtable->drawPackedTilemap != nullptr &&
+        renderer->vtable->drawPackedTilemap(renderer, data, tileset,
+            startX, startY, endX, endY, layerOffsetX, layerOffsetY)) return;
+
     // Consecutive cells often share an index, including cells with different
     // flip flags. Avoid ARM's software integer division for each of those cells.
     uint32_t previousTileIndex = UINT32_MAX;
