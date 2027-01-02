@@ -1385,10 +1385,6 @@ elseif(PLATFORM STREQUAL "3ds")
         message(STATUS "tex3ds not found; built-in 3DS ROMFS textures will not be converted.")
     endif()
 
-    if(useROMFS AND NOT EXISTS ${N3DS_ROMFS_SOURCE_DIR}/data.win)
-        message(FATAL_ERROR "useROMFS requires ${N3DS_ROMFS_SOURCE_DIR}/data.win")
-    endif()
-
     file(GLOB_RECURSE N3DS_BUNDLED_ROMFS_FILES CONFIGURE_DEPENDS LIST_DIRECTORIES FALSE ${N3DS_ROMFS_SOURCE_DIR}/*)
     if(N3DS_BUNDLED_ROMFS_FILES OR N3DS_ROMFS_T3X_OUTPUTS)
         set(N3DS_ROMFS_STAMP ${N3DS_BUILD_RESOURCE_DIR}/romfs-copy.stamp)

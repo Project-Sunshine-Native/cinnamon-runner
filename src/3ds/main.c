@@ -417,6 +417,41 @@ static void n3ds_appNormalizePath(char* path) {
     for (char* cursor = path; *cursor != '\0'; ++cursor) {
         if (*cursor == '\\') *cursor = '/';
     }
+    if (strncmp(path, "romfs:/", 7) != 0)
+        return;
+
+    char* root = path + 7;
+    char* source = root;
+    char* destination = root;
+    while (*source != '\0') {
+        while (*source == '/')
+            ++source;
+
+        char* component = source;
+        while (*source != '\0' && *source != '/')
+            ++source;
+
+        size_t length = (size_t)(source - component);
+        if (length == 0 || (length == 1 && component[0] == '.'))
+            continue;
+
+        if (length == 2 && component[0] == '.' && component[1] == '.') {
+            if (destination > root) {
+                --destination;
+                while (destination > root && destination[-1] != '/')
+                    --destination;
+                if (destination > root)
+                    --destination;
+            }
+            continue;
+        }
+
+        if (destination > root)
+            *destination++ = '/';
+        memmove(destination, component, length);
+        destination += length;
+    }
+    *destination = '\0';
 }
 
 static char* n3ds_appResolveGamePath(
