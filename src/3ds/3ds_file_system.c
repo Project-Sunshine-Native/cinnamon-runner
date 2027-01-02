@@ -11,7 +11,7 @@
 #include <unistd.h>
 
 #define N3DS_FILE_BUFFER_SIZE (128u * 1024u)
-#define N3DS_SDMC_LEGACY_ROOT "sdmc:/3ds/cinnamon"
+#define N3DS_SDMC_LEGACY_ROOT "sdmc:/3ds/DELTARUNE"
 
 typedef struct N3DSFileSystemResolvedPathEntry {
     char* key;
@@ -551,8 +551,9 @@ static FileSystemVtable N3DSFileSystem_vtable = {
 N3DSFileSystem* n3ds_fsCreate(const char* gameBasePath, const char* saveBasePath) {
     N3DSFileSystem* fs = safeCalloc(1, sizeof(N3DSFileSystem));
     fs->base.vtable = &N3DSFileSystem_vtable;
-    fs->gameBasePath = safeStrdup(gameBasePath != NULL ? gameBasePath : "sdmc:/3ds/cinnamon/");
-    fs->saveBasePath = safeStrdup(saveBasePath != NULL ? saveBasePath : "sdmc:/3ds/cinnamon/");
+    // Okay yes they're the same path but this wont matter with the game packaged in RomFS
+    fs->gameBasePath = safeStrdup(gameBasePath != NULL ? gameBasePath : "sdmc:/3ds/DELTARUNE/");
+    fs->saveBasePath = safeStrdup(saveBasePath != NULL ? saveBasePath : "sdmc:/3ds/DELTARUNE/");
     fs->resolvedPathCache = NULL;
     sh_new_strdup(fs->resolvedPathCache);
     return fs;

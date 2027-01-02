@@ -32,7 +32,7 @@
 #define N3DS_BOTTOM_SCREEN_WIDTH 320
 #define N3DS_BOTTOM_SCREEN_HEIGHT 240
 #define N3DS_ATLAS_TEXTURE_CACHE_SIZE_MAX_MB 60
-#define N3DS_SDMC_ROOT "sdmc:/3ds/cinnamon"
+#define N3DS_SDMC_ROOT "sdmc:/3ds/DELTARUNE"
 #define N3DS_SETTINGS_PATH N3DS_SDMC_ROOT "/cinnamon_settings.json"
 #define N3DS_ROMFS_DATA_WIN_PATH "romfs:/data.win"
 
